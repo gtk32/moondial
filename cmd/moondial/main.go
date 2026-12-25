@@ -44,7 +44,19 @@ func run() error {
 		return fmt.Errorf("load calendars: %w", err)
 	}
 
-	model, err := ui.NewModel(cfg, st, ui.Options{Loc: time.Local})
+	opts := ui.Options{Loc: time.Local}
+	if cfg.Sync.AutoReload {
+		dirs := make([]string, 0, len(st.Calendars))
+		for _, cal := range st.Calendars {
+			dirs = append(dirs, cal.Path)
+		}
+		if watcher, wErr := store.NewWatcher(dirs, 0); wErr == nil {
+			defer func() { _ = watcher.Close() }()
+			opts.WatchCh = watcher.Events()
+		}
+	}
+
+	model, err := ui.NewModel(cfg, st, opts)
 	if err != nil {
 		return err
 	}

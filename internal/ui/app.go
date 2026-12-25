@@ -1,11 +1,16 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/gtk32/moondial/internal/config"
@@ -20,7 +25,11 @@ type uiMode int
 const (
 	modeNormal uiMode = iota
 	modeGoto
+	modeQuickAdd
 	modeHelp
+	modeDetail
+	modeForm
+	modeConfirmDelete
 )
 
 type focusPane int
@@ -35,6 +44,7 @@ const (
 	defaultHeight = 32
 	splitMinWidth = 90
 	toastDuration = 3 * time.Second
+	syncTimeout   = 60 * time.Second
 )
 
 type tickNowMsg time.Time
@@ -43,11 +53,20 @@ type clearToastMsg struct {
 	seq int
 }
 
-// Options configures optional hooks for deterministic testing.
+type syncDoneMsg struct {
+	res store.SyncResult
+}
+
+type watchReloadMsg struct{}
+
+// Options configures optional hooks for deterministic testing and live reload.
 type Options struct {
-	Now    func() time.Time
-	Reload func() (*store.Store, error)
-	Loc    *time.Location
+	Now      func() time.Time
+	Reload   func() (*store.Store, error)
+	SyncFunc func(ctx context.Context) store.SyncResult
+	WatchCh  <-chan struct{}
+	TrashDir string
+	Loc      *time.Location
 }
 
 // Model is the root Bubble Tea v2 model for moondial.
@@ -59,6 +78,9 @@ type Model struct {
 	loc        *time.Location
 	nowFunc    func() time.Time
 	reloadFunc func() (*store.Store, error)
+	syncFunc   func(ctx context.Context) store.SyncResult
+	watchCh    <-chan struct{}
+	trashDir   string
 
 	width  int
 	height int
@@ -68,7 +90,21 @@ type Model struct {
 	selectedDay   time.Time
 	selectedEvent int
 
-	gotoInput textinput.Model
+	gotoInput  textinput.Model
+	quickInput textinput.Model
+
+	detailOcc      ical.Occurrence
+	detailViewport viewport.Model
+
+	eventForm     *huh.Form
+	eventFormData *eventFormData
+
+	deleteOcc ical.Occurrence
+	undoStack []store.TrashRecord
+
+	spinner    spinner.Model
+	syncing    bool
+	lastSynced time.Time
 
 	toast    string
 	toastErr bool
@@ -98,14 +134,39 @@ func NewModel(cfg config.Config, st *store.Store, opts Options) (Model, error) {
 			return store.Load(cfg, loc)
 		}
 	}
+	syncFunc := opts.SyncFunc
+	if syncFunc == nil {
+		cmd := append([]string(nil), cfg.Sync.Command...)
+		syncFunc = func(ctx context.Context) store.SyncResult {
+			return store.RunSync(ctx, cmd)
+		}
+	}
+	trashDir := opts.TrashDir
+	if trashDir == "" {
+		trashDir, err = config.DefaultTrashDir()
+		if err != nil {
+			return Model{}, fmt.Errorf("resolve trash dir: %w", err)
+		}
+	}
 
 	th := theme.New(cfg.Theme)
 
-	ti := textinput.New()
-	ti.Prompt = ""
-	ti.Placeholder = "2026-12-25 / W14 / +7d"
-	ti.CharLimit = 32
-	ti.SetWidth(24)
+	gotoTI := textinput.New()
+	gotoTI.Prompt = ""
+	gotoTI.Placeholder = "2026-12-25 / W14 / +7d"
+	gotoTI.CharLimit = 32
+	gotoTI.SetWidth(24)
+
+	quickTI := textinput.New()
+	quickTI.Prompt = ""
+	quickTI.Placeholder = "14:00-15:00 Dentist @Personal"
+	quickTI.CharLimit = 120
+	quickTI.SetWidth(34)
+
+	sp := spinner.New(
+		spinner.WithSpinner(spinner.MiniDot),
+		spinner.WithStyle(lipgloss.NewStyle().Foreground(lipgloss.Color(th.Palette.BorderFocus))),
+	)
 
 	m := Model{
 		cfg:         cfg,
@@ -115,24 +176,33 @@ func NewModel(cfg config.Config, st *store.Store, opts Options) (Model, error) {
 		loc:         loc,
 		nowFunc:     nowFunc,
 		reloadFunc:  reloadFunc,
+		syncFunc:    syncFunc,
+		watchCh:     opts.WatchCh,
+		trashDir:    trashDir,
 		width:       defaultWidth,
 		height:      defaultHeight,
 		mode:        modeNormal,
 		focus:       paneMonth,
 		selectedDay: datefmt.DateOnly(nowFunc()),
-		gotoInput:   ti,
+		gotoInput:   gotoTI,
+		quickInput:  quickTI,
+		spinner:     sp,
 		monthCache:  make(map[string][]ical.Occurrence),
 	}
 	m.refreshMonthCache()
 	return m, nil
 }
 
-// Init starts the background minute clock tick so the NOW-line stays fresh.
+// Init starts background ticks and optional filesystem watch notifications.
 func (m Model) Init() tea.Cmd {
-	return scheduleMinuteTick()
+	cmds := []tea.Cmd{scheduleMinuteTick()}
+	if m.watchCh != nil {
+		cmds = append(cmds, waitForWatchEvent(m.watchCh))
+	}
+	return tea.Batch(cmds...)
 }
 
-// Update handles Bubble Tea v2 messages and delegates by UI mode.
+// Update handles Bubble Tea v2 messages and delegates cleanly by UI mode.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -150,17 +220,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case spinner.TickMsg:
+		if !m.syncing {
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
+
+	case syncDoneMsg:
+		return m.handleSyncDone(msg)
+
+	case watchReloadMsg:
+		return m.handleWatchReload()
+
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	}
 
-	if m.mode == modeGoto {
-		var cmd tea.Cmd
-		m.gotoInput, cmd = m.gotoInput.Update(msg)
-		return m, cmd
-	}
-
-	return m, nil
+	return m.updateActiveWidget(msg)
 }
 
 // View returns the declarative Bubble Tea v2 terminal view.
@@ -170,6 +248,27 @@ func (m Model) View() tea.View {
 	v.AltScreen = true
 	v.WindowTitle = "moondial"
 	return v
+}
+
+func (m Model) updateActiveWidget(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch m.mode {
+	case modeGoto:
+		var cmd tea.Cmd
+		m.gotoInput, cmd = m.gotoInput.Update(msg)
+		return m, cmd
+	case modeQuickAdd:
+		var cmd tea.Cmd
+		m.quickInput, cmd = m.quickInput.Update(msg)
+		return m, cmd
+	case modeForm:
+		return m.updateForm(msg)
+	case modeDetail:
+		var cmd tea.Cmd
+		m.detailViewport, cmd = m.detailViewport.Update(msg)
+		return m, cmd
+	default:
+		return m, nil
+	}
 }
 
 func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -182,6 +281,14 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleHelpKey(msg)
 	case modeGoto:
 		return m.handleGotoKey(msg)
+	case modeQuickAdd:
+		return m.handleQuickAddKey(msg)
+	case modeDetail:
+		return m.handleDetailKey(msg)
+	case modeForm:
+		return m.handleFormKey(msg)
+	case modeConfirmDelete:
+		return m.handleConfirmDeleteKey(msg)
 	default:
 		return m.handleNormalKey(msg)
 	}
@@ -205,19 +312,145 @@ func (m Model) handleGotoKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		target, err := ParseJumpTarget(m.gotoInput.Value(), m.now(), m.formatter)
 		if err != nil {
-			cmd := m.setToast(err.Error(), true)
-			return m, cmd
+			return m, m.setToast(err.Error(), true)
 		}
 		m.selectDay(target)
 		m.mode = modeNormal
 		m.gotoInput.Blur()
-		cmd := m.setToast("Jumped to "+m.formatter.LongDate(target), false)
-		return m, cmd
+		return m, m.setToast("Jumped to "+m.formatter.LongDate(target), false)
 	}
 
 	var cmd tea.Cmd
 	m.gotoInput, cmd = m.gotoInput.Update(msg)
 	return m, cmd
+}
+
+func (m Model) handleQuickAddKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.mode = modeNormal
+		m.quickInput.Blur()
+		return m, nil
+
+	case "enter":
+		res, err := ParseQuickAdd(m.quickInput.Value(), m.selectedDay, m.cfg.DefaultCalendar, m.calendars())
+		if err != nil {
+			return m, m.setToast(err.Error(), true)
+		}
+		if _, err := m.store.CreateEvent(res.Calendar.ID, res.Event, m.now()); err != nil {
+			return m, m.setToast("Save failed: "+err.Error(), true)
+		}
+		m.mode = modeNormal
+		m.quickInput.Blur()
+		m.refreshMonthCache()
+		return m, m.setToast(fmt.Sprintf("✓ Created in [%s]", res.Calendar.Name), false)
+	}
+
+	var cmd tea.Cmd
+	m.quickInput, cmd = m.quickInput.Update(msg)
+	return m, cmd
+}
+
+func (m Model) handleDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "q", "enter":
+		m.mode = modeNormal
+		return m, nil
+	case "d":
+		return m.requestDelete(m.detailOcc)
+	case "j", "down":
+		m.detailViewport.ScrollDown(1)
+		return m, nil
+	case "k", "up":
+		m.detailViewport.ScrollUp(1)
+		return m, nil
+	case "pgdown", "space":
+		m.detailViewport.PageDown()
+		return m, nil
+	case "pgup":
+		m.detailViewport.PageUp()
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if msg.String() == "esc" {
+		m.mode = modeNormal
+		m.eventForm = nil
+		m.eventFormData = nil
+		return m, m.setToast("Cancelled new event", false)
+	}
+	return m.updateForm(msg)
+}
+
+func (m Model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.eventForm == nil {
+		m.mode = modeNormal
+		return m, nil
+	}
+
+	next, cmd := m.eventForm.Update(msg)
+	if f, ok := next.(*huh.Form); ok {
+		m.eventForm = f
+	}
+
+	switch m.eventForm.State {
+	case huh.StateAborted:
+		m.mode = modeNormal
+		m.eventForm = nil
+		m.eventFormData = nil
+		return m, m.setToast("Cancelled new event", false)
+
+	case huh.StateCompleted:
+		data := m.eventFormData
+		m.mode = modeNormal
+		m.eventForm = nil
+		m.eventFormData = nil
+
+		ev, err := buildEventFromForm(data, m.now(), m.formatter)
+		if err != nil {
+			return m, m.setToast(err.Error(), true)
+		}
+		saved, err := m.store.CreateEvent(data.CalendarID, ev, m.now())
+		if err != nil {
+			return m, m.setToast("Save failed: "+err.Error(), true)
+		}
+		m.selectDay(saved.Start)
+		m.refreshMonthCache()
+
+		calName := data.CalendarID
+		if cal, ok := m.store.CalendarByID(data.CalendarID); ok {
+			calName = cal.Name
+		}
+		return m, m.setToast(fmt.Sprintf("✓ Created in [%s]", calName), false)
+	}
+
+	return m, cmd
+}
+
+func (m Model) handleConfirmDeleteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "n", "esc", "q":
+		m.mode = modeNormal
+		return m, nil
+
+	case "y", "enter":
+		occ := m.deleteOcc
+		m.mode = modeNormal
+		if occ.Event == nil {
+			return m, m.setToast("Cannot delete: missing source event", true)
+		}
+		rec, err := m.store.DeleteEvent(*occ.Event, m.trashDir)
+		if err != nil {
+			return m, m.setToast("Delete failed: "+err.Error(), true)
+		}
+		m.undoStack = append(m.undoStack, rec)
+		m.refreshMonthCache()
+		m.clampSelectedEvent()
+		return m, m.setToast(fmt.Sprintf("Deleted %q (press u to undo)", rec.Summary), false)
+	}
+	return m, nil
 }
 
 func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -240,6 +473,35 @@ func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.clampSelectedEvent()
 		return m, nil
 
+	case "enter":
+		occ, ok := m.currentOccurrence()
+		if !ok {
+			return m, nil
+		}
+		m.openDetailModal(occ)
+		return m, nil
+
+	case "a":
+		return m.openNewEventForm()
+
+	case "A":
+		if len(m.writableCalendars()) == 0 {
+			return m, m.setToast("No writable calendar configured", true)
+		}
+		m.mode = modeQuickAdd
+		m.quickInput.Reset()
+		return m, m.quickInput.Focus()
+
+	case "d":
+		occ, ok := m.currentOccurrence()
+		if !ok {
+			return m, nil
+		}
+		return m.requestDelete(occ)
+
+	case "u":
+		return m.undoLastDelete()
+
 	case "t":
 		m.selectDay(datefmt.DateOnly(m.now()))
 		return m, m.setToast("Jumped to today", false)
@@ -255,14 +517,10 @@ func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.setToast("Date format: "+m.formatter.PresetLabel(), false)
 
 	case "r":
-		st, err := m.reloadFunc()
-		if err != nil {
-			return m, m.setToast("Reload failed: "+err.Error(), true)
-		}
-		m.store = st
-		m.refreshMonthCache()
-		m.clampSelectedEvent()
-		return m, m.setToast(fmt.Sprintf("Reloaded %d events", len(st.Events)), false)
+		return m.triggerManualReload()
+
+	case "S":
+		return m.triggerSync()
 
 	case "H", "[":
 		m.selectDay(m.selectedDay.AddDate(0, -1, 0))
@@ -277,6 +535,128 @@ func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.handleMonthNav(key)
 	} else {
 		m.handleDayNav(key)
+	}
+	return m, nil
+}
+
+func (m Model) openNewEventForm() (tea.Model, tea.Cmd) {
+	writable := m.writableCalendars()
+	if len(writable) == 0 {
+		return m, m.setToast("No writable calendar configured", true)
+	}
+
+	form, data := newEventForm(
+		m.selectedDay,
+		m.now(),
+		m.formatter,
+		writable,
+		m.cfg.DefaultCalendar,
+		m.theme,
+		m.width,
+	)
+	m.eventForm = form
+	m.eventFormData = data
+	m.mode = modeForm
+	return m, form.Init()
+}
+
+func (m Model) requestDelete(occ ical.Occurrence) (tea.Model, tea.Cmd) {
+	if err := m.canDeleteOccurrence(occ); err != nil {
+		return m, m.setToast(err.Error(), true)
+	}
+	m.deleteOcc = occ
+	m.mode = modeConfirmDelete
+	return m, nil
+}
+
+func (m Model) canDeleteOccurrence(occ ical.Occurrence) error {
+	if occ.Event == nil || occ.Event.FilePath == "" {
+		return errors.New("event has no local .ics file")
+	}
+	if occ.Protected {
+		return errors.New("protected external event cannot be deleted")
+	}
+	if m.store == nil {
+		return errors.New("calendar store unavailable")
+	}
+	cal, ok := m.store.CalendarByID(occ.CalendarID)
+	if !ok {
+		return fmt.Errorf("calendar %q not found", occ.CalendarID)
+	}
+	if cal.ReadOnly {
+		return fmt.Errorf("calendar %q is read-only", cal.Name)
+	}
+	return nil
+}
+
+func (m Model) undoLastDelete() (tea.Model, tea.Cmd) {
+	if len(m.undoStack) == 0 {
+		return m, m.setToast("Nothing to undo", false)
+	}
+
+	lastIdx := len(m.undoStack) - 1
+	rec := m.undoStack[lastIdx]
+	if err := m.store.RestoreEvent(rec, m.loc); err != nil {
+		return m, m.setToast("Undo failed: "+err.Error(), true)
+	}
+
+	m.undoStack = m.undoStack[:lastIdx]
+	m.refreshMonthCache()
+	m.clampSelectedEvent()
+	return m, m.setToast(fmt.Sprintf("✓ Restored %q", rec.Summary), false)
+}
+
+func (m Model) triggerManualReload() (tea.Model, tea.Cmd) {
+	st, err := m.reloadFunc()
+	if err != nil {
+		return m, m.setToast("Reload failed: "+err.Error(), true)
+	}
+	m.store = st
+	m.refreshMonthCache()
+	m.clampSelectedEvent()
+	return m, m.setToast(fmt.Sprintf("Reloaded %d events", len(st.Events)), false)
+}
+
+func (m Model) triggerSync() (tea.Model, tea.Cmd) {
+	if m.syncing {
+		return m, nil
+	}
+	m.syncing = true
+	syncFn := m.syncFunc
+	syncCmd := func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
+		defer cancel()
+		return syncDoneMsg{res: syncFn(ctx)}
+	}
+	return m, tea.Batch(m.spinner.Tick, syncCmd)
+}
+
+func (m Model) handleSyncDone(msg syncDoneMsg) (tea.Model, tea.Cmd) {
+	m.syncing = false
+	if msg.res.Err != nil {
+		return m, m.setToast("Sync failed: "+msg.res.Err.Error(), true)
+	}
+
+	m.lastSynced = m.now()
+	st, err := m.reloadFunc()
+	if err != nil {
+		return m, m.setToast("Synced, but reload failed: "+err.Error(), true)
+	}
+	m.store = st
+	m.refreshMonthCache()
+	m.clampSelectedEvent()
+	return m, m.setToast(fmt.Sprintf("✓ Synced (%d events)", len(st.Events)), false)
+}
+
+func (m Model) handleWatchReload() (tea.Model, tea.Cmd) {
+	st, err := m.reloadFunc()
+	if err == nil {
+		m.store = st
+		m.refreshMonthCache()
+		m.clampSelectedEvent()
+	}
+	if m.watchCh != nil {
+		return m, waitForWatchEvent(m.watchCh)
 	}
 	return m, nil
 }
@@ -356,6 +736,32 @@ func (m Model) selectedDayOccurrences() []ical.Occurrence {
 	return m.monthCache[dayKey(m.selectedDay)]
 }
 
+func (m Model) currentOccurrence() (ical.Occurrence, bool) {
+	occs := m.selectedDayOccurrences()
+	if len(occs) == 0 {
+		return ical.Occurrence{}, false
+	}
+	idx := m.selectedEvent
+	if idx < 0 || idx >= len(occs) {
+		idx = 0
+	}
+	return occs[idx], true
+}
+
+func (m Model) calendars() []store.Calendar {
+	if m.store == nil {
+		return nil
+	}
+	return m.store.Calendars
+}
+
+func (m Model) writableCalendars() []store.Calendar {
+	if m.store == nil {
+		return nil
+	}
+	return m.store.WritableCalendars()
+}
+
 func (m Model) calendarColor(calID string) string {
 	if m.store == nil {
 		return m.theme.Palette.Blue
@@ -384,8 +790,15 @@ func (m Model) renderLayout() string {
 	w := max(m.width, 40)
 	h := max(m.height, 16)
 
-	if m.mode == modeHelp {
+	switch m.mode {
+	case modeHelp:
 		return m.renderHelpOverlay(w, h)
+	case modeDetail:
+		return m.renderDetailOverlay(w, h)
+	case modeForm:
+		return m.renderFormOverlay(w, h)
+	case modeConfirmDelete:
+		return m.renderConfirmDeleteOverlay(w, h)
 	}
 
 	header := m.renderHeader(w)
@@ -406,7 +819,6 @@ func (m Model) renderLayout() string {
 		right := m.renderDayPane(dayWidth, bodyHeight)
 		body = lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
 	} else {
-		// Narrow terminal: show the focused pane cleanly at full width.
 		if m.focus == paneMonth {
 			body = m.renderMonthPane(w, bodyHeight)
 		} else {
@@ -425,4 +837,13 @@ func scheduleMinuteTick() tea.Cmd {
 	return tea.Tick(time.Minute, func(t time.Time) tea.Msg {
 		return tickNowMsg(t)
 	})
+}
+
+func waitForWatchEvent(ch <-chan struct{}) tea.Cmd {
+	return func() tea.Msg {
+		if _, ok := <-ch; !ok {
+			return nil
+		}
+		return watchReloadMsg{}
+	}
 }

@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 
@@ -26,6 +27,9 @@ func (m Model) renderHeader(width int) string {
 	fmtPill := m.theme.FormatBadge.Render("[" + strings.ToUpper(string(m.formatter.Preset)) + "]")
 
 	rightParts := []string{viewTab, " ", fmtPill}
+	if syncStatus := m.renderSyncStatus(); syncStatus != "" {
+		rightParts = append(rightParts, "  ", syncStatus)
+	}
 	if m.store != nil && len(m.store.Warnings) > 0 {
 		warn := m.theme.OverlapBadge.Render(fmt.Sprintf(" 󰀦 %d", len(m.store.Warnings)))
 		rightParts = append(rightParts, warn)
@@ -43,9 +47,33 @@ func (m Model) renderHeader(width int) string {
 	return m.theme.HeaderBox.Width(width).Render(line)
 }
 
+func (m Model) renderSyncStatus() string {
+	if m.syncing {
+		return m.spinner.View() + " " + m.theme.PromptLabel.Render("syncing")
+	}
+	if !m.lastSynced.IsZero() {
+		elapsed := m.now().Sub(m.lastSynced)
+		return m.theme.ToastInfo.Render("✓ synced " + formatElapsedShort(elapsed))
+	}
+	return ""
+}
+
+func formatElapsedShort(d time.Duration) string {
+	if d < time.Minute {
+		return "now"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	return fmt.Sprintf("%dh", int(d.Hours()))
+}
+
 func (m Model) renderFooter(width int) string {
-	if m.mode == modeGoto {
+	switch m.mode {
+	case modeGoto:
 		return m.renderGotoBar(width)
+	case modeQuickAdd:
+		return m.renderQuickAddBar(width)
 	}
 
 	if m.toast != "" {
@@ -67,7 +95,7 @@ func (m Model) renderFooter(width int) string {
 		// Compact fallback for narrow terminals.
 		compact := []string{
 			m.theme.HintKey.Render("hjkl") + " " + m.theme.HintDesc.Render("nav"),
-			m.theme.HintKey.Render("Tab") + " " + m.theme.HintDesc.Render("pane"),
+			m.theme.HintKey.Render("a/A") + " " + m.theme.HintDesc.Render("new"),
 			m.theme.HintKey.Render("g") + " " + m.theme.HintDesc.Render("goto"),
 			m.theme.HintKey.Render("F") + " " + m.theme.HintDesc.Render("fmt"),
 			m.theme.HintKey.Render("?") + " " + m.theme.HintDesc.Render("help"),

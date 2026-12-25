@@ -29,6 +29,35 @@ func (m Model) renderGotoBar(width int) string {
 	return line
 }
 
+func (m Model) renderQuickAddBar(width int) string {
+	label := m.theme.PromptLabel.Render(" Quick add: ")
+	inputView := m.quickInput.View()
+
+	preview := ""
+	raw := strings.TrimSpace(m.quickInput.Value())
+	if raw != "" {
+		var cals = m.calendars()
+		if res, err := ParseQuickAdd(raw, m.selectedDay, m.cfg.DefaultCalendar, cals); err == nil {
+			when := "All day"
+			if !res.Event.AllDay {
+				when = m.formatter.TimeRange(res.Event.Start, res.Event.End)
+			}
+			tag := m.theme.CalendarColorStyle(res.Calendar.Color).Render("[" + res.Calendar.Name + "]")
+			preview = "  " + m.theme.PromptPreview.Render("→ "+when+" · ") + tag
+		} else {
+			preview = "  " + m.theme.ToastError.Render("✗ "+err.Error())
+		}
+	} else {
+		preview = "  " + m.theme.Muted.Render("(14:00-15:00 Dentist @Personal · allday Holiday)")
+	}
+
+	line := label + inputView + preview
+	if lipgloss.Width(line) > width {
+		return truncateWidth(line, width)
+	}
+	return line
+}
+
 func (m Model) renderHelpOverlay(width, height int) string {
 	title := m.theme.RenderBrand("󰃭 MOONDIAL — Keybindings")
 
