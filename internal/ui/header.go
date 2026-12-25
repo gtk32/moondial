@@ -1,0 +1,105 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+
+	"github.com/gtk32/moondial/internal/datefmt"
+)
+
+func (m Model) renderHeader(width int) string {
+	innerWidth := max(width-4, 20)
+
+	brand := m.theme.RenderBrand("󰃭 MOONDIAL")
+	monthLabel := m.theme.Title.Render(m.formatter.MonthYear(m.selectedDay))
+
+	leftParts := []string{brand, "  ", monthLabel}
+	if m.formatter.ISOWeeks {
+		weekText := fmt.Sprintf("W%02d", datefmt.ISOWeekNumber(m.selectedDay))
+		leftParts = append(leftParts, "  ", m.theme.Muted.Render(weekText))
+	}
+	left := strings.Join(leftParts, "")
+
+	viewTab := m.theme.TabActive.Render("Month")
+	fmtPill := m.theme.FormatBadge.Render("[" + strings.ToUpper(string(m.formatter.Preset)) + "]")
+
+	rightParts := []string{viewTab, " ", fmtPill}
+	if m.store != nil && len(m.store.Warnings) > 0 {
+		warn := m.theme.OverlapBadge.Render(fmt.Sprintf(" 󰀦 %d", len(m.store.Warnings)))
+		rightParts = append(rightParts, warn)
+	}
+	right := strings.Join(rightParts, "")
+
+	gap := innerWidth - lipgloss.Width(left) - lipgloss.Width(right)
+	var line string
+	if gap >= 2 {
+		line = left + strings.Repeat(" ", gap) + right
+	} else {
+		line = truncateWidth(left+"  "+right, innerWidth)
+	}
+
+	return m.theme.HeaderBox.Width(width).Render(line)
+}
+
+func (m Model) renderFooter(width int) string {
+	if m.mode == modeGoto {
+		return m.renderGotoBar(width)
+	}
+
+	if m.toast != "" {
+		style := m.theme.ToastInfo
+		if m.toastErr {
+			style = m.theme.ToastError
+		}
+		return " " + style.Render(truncateWidth(m.toast, max(width-2, 10)))
+	}
+
+	var parts []string
+	sep := m.theme.Muted.Render(" · ")
+	for _, h := range footerHints {
+		parts = append(parts, m.theme.HintKey.Render(h.key)+" "+m.theme.HintDesc.Render(h.desc))
+	}
+
+	line := " " + strings.Join(parts, sep)
+	if lipgloss.Width(line) > width {
+		// Compact fallback for narrow terminals.
+		compact := []string{
+			m.theme.HintKey.Render("hjkl") + " " + m.theme.HintDesc.Render("nav"),
+			m.theme.HintKey.Render("Tab") + " " + m.theme.HintDesc.Render("pane"),
+			m.theme.HintKey.Render("g") + " " + m.theme.HintDesc.Render("goto"),
+			m.theme.HintKey.Render("F") + " " + m.theme.HintDesc.Render("fmt"),
+			m.theme.HintKey.Render("?") + " " + m.theme.HintDesc.Render("help"),
+			m.theme.HintKey.Render("q") + " " + m.theme.HintDesc.Render("quit"),
+		}
+		line = " " + strings.Join(compact, sep)
+	}
+	return line
+}
+
+func truncateWidth(s string, maxWidth int) string {
+	if maxWidth <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) <= maxWidth {
+		return s
+	}
+	if maxWidth == 1 {
+		return "…"
+	}
+
+	var b strings.Builder
+	used := 0
+	limit := maxWidth - 1
+	for _, r := range s {
+		rw := lipgloss.Width(string(r))
+		if used+rw > limit {
+			break
+		}
+		b.WriteRune(r)
+		used += rw
+	}
+	b.WriteRune('…')
+	return b.String()
+}

@@ -1,0 +1,57 @@
+// Command moondial launches the Moonfly Neon terminal calendar TUI.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/gtk32/moondial/internal/config"
+	"github.com/gtk32/moondial/internal/store"
+	"github.com/gtk32/moondial/internal/ui"
+)
+
+// version is overridden at build time via -ldflags.
+var version = "dev"
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "moondial: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	configPath := flag.String("config", "", "path to config.toml (default: $XDG_CONFIG_HOME/moondial/config.toml)")
+	showVersion := flag.Bool("version", false, "print version and exit")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("moondial %s\n", version)
+		return nil
+	}
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		return err
+	}
+
+	st, err := store.Load(cfg, time.Local)
+	if err != nil {
+		return fmt.Errorf("load calendars: %w", err)
+	}
+
+	model, err := ui.NewModel(cfg, st, ui.Options{Loc: time.Local})
+	if err != nil {
+		return err
+	}
+
+	program := tea.NewProgram(model)
+	if _, err := program.Run(); err != nil {
+		return fmt.Errorf("run TUI: %w", err)
+	}
+	return nil
+}
