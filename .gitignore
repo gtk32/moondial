@@ -1,0 +1,15 @@
+# Binaries
+/moondial
+*.exe
+*.out
+*.test
+
+# Coverage & profiles
+coverage.txt
+coverage.html
+*.prof
+
+# Local editor / OS files
+.DS_Store
+*.swp
+*~
