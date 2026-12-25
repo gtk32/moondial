@@ -1,0 +1,180 @@
+package store
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gtk32/moondial/internal/config"
+)
+
+func TestSafeJoinAndPathTraversalRejection(t *testing.T) {
+	base := t.TempDir()
+
+	valid, err := SafeJoin(base, "event-123.ics")
+	if err != nil {
+		t.Fatalf("SafeJoin(valid) unexpected error: %v", err)
+	}
+	if valid != filepath.Join(base, "event-123.ics") {
+		t.Errorf("SafeJoin = %q, want %q", valid, filepath.Join(base, "event-123.ics"))
+	}
+
+	badNames := []string{
+		"",
+		".",
+		"..",
+		"../secret.ics",
+		"sub/event.ics",
+		`sub\event.ics`,
+		"foo..bar.ics",
+		"bad\nname.ics",
+	}
+	for _, name := range badNames {
+		if _, err := SafeJoin(base, name); err == nil {
+			t.Errorf("SafeJoin(%q) expected error, got nil", name)
+		}
+	}
+}
+
+func TestVerifyInsideDirRejectsSymlinkEscape(t *testing.T) {
+	calDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	secretFile := filepath.Join(outsideDir, "secret.ics")
+	if err := os.WriteFile(secretFile, []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write secret file: %v", err)
+	}
+
+	linkPath := filepath.Join(calDir, "escape.ics")
+	if err := os.Symlink(secretFile, linkPath); err != nil {
+		t.Fatalf("create symlink: %v", err)
+	}
+
+	if err := VerifyInsideDir(calDir, linkPath); err == nil {
+		t.Fatal("VerifyInsideDir() allowed symlink escape, expected error")
+	}
+}
+
+func TestDiscoverAndLoadVdirCalendars(t *testing.T) {
+	root := t.TempDir()
+	personalDir := filepath.Join(root, "personal")
+	workDir := filepath.Join(root, "work")
+	outsideDir := t.TempDir()
+
+	for _, d := range []string{personalDir, workDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatalf("mkdir %q: %v", d, err)
+		}
+	}
+
+	// Write vdir metadata for auto-discovered "work" calendar.
+	if err := os.WriteFile(filepath.Join(workDir, "displayname"), []byte("Work Calendar\n"), 0o600); err != nil {
+		t.Fatalf("write displayname: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, "color"), []byte("#79dac8ff\n"), 0o600); err != nil {
+		t.Fatalf("write color: %v", err)
+	}
+
+	personalICS := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"BEGIN:VEVENT",
+		"UID:p-1",
+		"DTSTART:20261223T140000Z",
+		"DTEND:20261223T153000Z",
+		"SUMMARY:Dentist",
+		"END:VEVENT",
+		"END:VCALENDAR",
+		"",
+	}, "\r\n")
+	workICS := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"BEGIN:VEVENT",
+		"UID:w-1",
+		"DTSTART:20261223T150000Z",
+		"DTEND:20261223T160000Z",
+		"SUMMARY:Sprint Review",
+		"END:VEVENT",
+		"END:VCALENDAR",
+		"",
+	}, "\r\n")
+
+	if err := os.WriteFile(filepath.Join(personalDir, "p-1.ics"), []byte(personalICS), 0o600); err != nil {
+		t.Fatalf("write personal ics: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, "w-1.ics"), []byte(workICS), 0o600); err != nil {
+		t.Fatalf("write work ics: %v", err)
+	}
+	// Add a corrupt .ics file to verify non-fatal warning handling.
+	if err := os.WriteFile(filepath.Join(workDir, "broken.ics"), []byte("NOT VALID ICS"), 0o600); err != nil {
+		t.Fatalf("write broken ics: %v", err)
+	}
+	// Add a symlink escape .ics file inside personalDir to verify it is blocked.
+	secretICS := filepath.Join(outsideDir, "secret.ics")
+	if err := os.WriteFile(secretICS, []byte(personalICS), 0o600); err != nil {
+		t.Fatalf("write secret ics: %v", err)
+	}
+	if err := os.Symlink(secretICS, filepath.Join(personalDir, "escape.ics")); err != nil {
+		t.Fatalf("symlink escape: %v", err)
+	}
+
+	cfg := config.Config{
+		CalendarsDir: root,
+		Calendars: []config.CalendarConfig{
+			{
+				ID:    "personal",
+				Name:  "Personal",
+				Icon:  "󰋜",
+				Path:  personalDir,
+				Color: "#ff5189",
+			},
+		},
+	}
+
+	st, err := Load(cfg, time.UTC)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+
+	if len(st.Calendars) != 2 {
+		t.Fatalf("len(Calendars) = %d, want 2: %+v", len(st.Calendars), st.Calendars)
+	}
+
+	workCal, ok := st.CalendarByID("work")
+	if !ok {
+		t.Fatal("auto-discovered calendar 'work' missing")
+	}
+	if workCal.Name != "Work Calendar" || workCal.Color != "#79dac8" {
+		t.Errorf("work metadata mismatch: %+v", workCal)
+	}
+
+	// Only p-1 and w-1 should be loaded; broken.ics and escape.ics become warnings.
+	if len(st.Events) != 2 {
+		t.Fatalf("len(Events) = %d, want 2: %+v", len(st.Events), st.Events)
+	}
+	if len(st.Warnings) != 2 {
+		t.Fatalf("len(Warnings) = %d, want 2 (broken + symlink escape): %+v", len(st.Warnings), st.Warnings)
+	}
+
+	// Query Dec 23: p-1 (14:00-15:30) and w-1 (15:00-16:00) should both be flagged overlapping.
+	day := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	occs := st.OccurrencesOnDay(day, time.UTC)
+	if len(occs) != 2 {
+		t.Fatalf("len(OccurrencesOnDay) = %d, want 2", len(occs))
+	}
+	if !occs[0].Overlaps || !occs[1].Overlaps {
+		t.Errorf("expected both events to be marked overlapping: %+v", occs)
+	}
+
+	// Hiding 'work' removes w-1 and clears the overlap on p-1.
+	if !st.ToggleHidden("work") {
+		t.Fatal("ToggleHidden(work) returned false")
+	}
+	occsAfterHide := st.OccurrencesOnDay(day, time.UTC)
+	if len(occsAfterHide) != 1 || occsAfterHide[0].UID != "p-1" || occsAfterHide[0].Overlaps {
+		t.Errorf("unexpected occurrences after hiding work: %+v", occsAfterHide)
+	}
+}
