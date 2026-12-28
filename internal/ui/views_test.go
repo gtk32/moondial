@@ -157,3 +157,105 @@ func TestAgendaViewGroupingAndNavigation(t *testing.T) {
 		t.Fatalf("view after '1' = %v, want viewMonth", m.view)
 	}
 }
+
+func TestDayPaneUpcomingFillTodayFutureAndPast(t *testing.T) {
+	fixedNow := time.Date(2026, time.December, 23, 10, 0, 0, 0, time.UTC)
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatalf("config.Default: %v", err)
+	}
+
+	st := &store.Store{
+		Calendars: []store.Calendar{
+			{ID: "personal", Name: "Personal", Color: "#ff5189"},
+		},
+		Events: []ical.Event{
+			{
+				UID:        "past-1",
+				CalendarID: "personal",
+				Summary:    "Past Event",
+				Start:      time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC),
+				End:        time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC),
+			},
+			{
+				UID:        "today-1",
+				CalendarID: "personal",
+				Summary:    "Today Morning",
+				Start:      time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC),
+				End:        time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC),
+			},
+			{
+				UID:        "today-2",
+				CalendarID: "personal",
+				Summary:    "Today Afternoon",
+				Start:      time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC),
+				End:        time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC),
+			},
+			{
+				UID:        "future-1",
+				CalendarID: "personal",
+				Summary:    "Christmas Brunch",
+				Start:      time.Date(2026, 12, 25, 11, 0, 0, 0, time.UTC),
+				End:        time.Date(2026, 12, 25, 13, 0, 0, 0, time.UTC),
+			},
+			{
+				UID:        "future-2",
+				CalendarID: "personal",
+				Summary:    "Christmas Dinner",
+				Start:      time.Date(2026, 12, 25, 18, 0, 0, 0, time.UTC),
+				End:        time.Date(2026, 12, 25, 21, 0, 0, 0, time.UTC),
+			},
+		},
+	}
+
+	m, err := NewModel(cfg, st, Options{
+		Now: func() time.Time { return fixedNow },
+		Loc: time.UTC,
+	})
+	if err != nil {
+		t.Fatalf("NewModel: %v", err)
+	}
+	m, _ = updateModel(t, m, tea.WindowSizeMsg{Width: 110, Height: 34})
+
+	// Today (Dec 23) has 2 events -> should fill exactly 1 upcoming event (Christmas Brunch, NOT Dinner).
+	if len(m.upcomingFill) != 1 || m.upcomingFill[0].occ.Summary != "Christmas Brunch" {
+		t.Fatalf("today upcomingFill = %+v, want [Christmas Brunch]", m.upcomingFill)
+	}
+	todayView := stripANSI(m.View().Content)
+	for _, want := range []string{"Today Morning", "Today Afternoon", "Upcoming", "Christmas Brunch"} {
+		if !strings.Contains(todayView, want) {
+			t.Errorf("today split view missing %q", want)
+		}
+	}
+	if strings.Contains(todayView, "Christmas Dinner") {
+		t.Error("today split view should cap upcoming fill at 3 total events")
+	}
+
+	// Tab into Day pane, move down to index 2 (Christmas Brunch), Enter opens details.
+	m, _ = updateModel(t, m, keyPress("tab"))
+	m, _ = updateModel(t, m, keyPress("j"))
+	m, _ = updateModel(t, m, keyPress("j"))
+	m, _ = updateModel(t, m, keyPress("enter"))
+	if m.mode != modeDetail || m.detailOcc.Summary != "Christmas Brunch" {
+		t.Fatalf("detail on upcoming item = (mode=%v summary=%q), want Christmas Brunch", m.mode, m.detailOcc.Summary)
+	}
+	m, _ = updateModel(t, m, keyPress("esc"))
+	m, _ = updateModel(t, m, keyPress("tab"))
+
+	// Future empty day (Dec 24) shows both future events on Dec 25 as upcoming.
+	m, _ = updateModel(t, m, keyPress("l"))
+	if len(m.upcomingFill) != 2 {
+		t.Fatalf("future empty day upcomingFill = %d, want 2", len(m.upcomingFill))
+	}
+
+	// Past day (Dec 22) must NEVER show upcoming fill — strictly that day only.
+	m, _ = updateModel(t, m, keyPress("h"))
+	m, _ = updateModel(t, m, keyPress("h"))
+	if len(m.upcomingFill) != 0 {
+		t.Fatalf("past day upcomingFill = %d, want 0", len(m.upcomingFill))
+	}
+	pastView := stripANSI(m.View().Content)
+	if !strings.Contains(pastView, "Past Event") || strings.Contains(pastView, "Upcoming") {
+		t.Error("past day view should only show past day's events without Upcoming section")
+	}
+}

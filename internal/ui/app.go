@@ -147,6 +147,7 @@ type Model struct {
 	monthCache    map[string][]ical.Occurrence
 	weekCache     map[string][]ical.Occurrence
 	agendaEntries []agendaEntry
+	upcomingFill  []agendaEntry
 }
 
 // NewModel builds the root moondial Bubble Tea v2 model.
@@ -956,7 +957,7 @@ func (m *Model) handleDayNav(key string) {
 			m.selectedEvent--
 		}
 	case "j", "down":
-		if maxIdx := len(m.selectedDayOccurrences()) - 1; m.selectedEvent < maxIdx {
+		if maxIdx := len(m.activeDayListOccurrences()) - 1; m.selectedEvent < maxIdx {
 			m.selectedEvent++
 		}
 	case "h", "left":
@@ -994,7 +995,7 @@ func (m *Model) selectMatchingOccurrence(uid string) {
 	if uid == "" {
 		return
 	}
-	for i, occ := range m.selectedDayOccurrences() {
+	for i, occ := range m.activeDayListOccurrences() {
 		if occ.UID == uid {
 			m.selectedEvent = i
 			break
@@ -1009,7 +1010,7 @@ func (m *Model) selectMatchingOccurrence(uid string) {
 }
 
 func (m *Model) clampSelections() {
-	dayCount := len(m.selectedDayOccurrences())
+	dayCount := len(m.activeDayListOccurrences())
 	if dayCount == 0 {
 		m.selectedEvent = 0
 	} else if m.selectedEvent >= dayCount {
@@ -1028,6 +1029,7 @@ func (m *Model) refreshCaches() {
 	m.monthCache = make(map[string][]ical.Occurrence)
 	m.weekCache = make(map[string][]ical.Occurrence)
 	m.agendaEntries = nil
+	m.upcomingFill = nil
 
 	if m.store == nil {
 		return
@@ -1068,6 +1070,56 @@ func (m *Model) refreshCaches() {
 			})
 		}
 	}
+
+	m.refreshUpcomingFill()
+}
+
+func (m *Model) refreshUpcomingFill() {
+	today := datefmt.DateOnly(m.now())
+	if m.selectedDay.Before(today) {
+		return
+	}
+
+	dayOccs := m.monthCache[dayKey(m.selectedDay)]
+	needed := minDayPaneUpcomingItems - len(dayOccs)
+	if needed <= 0 {
+		return
+	}
+
+	shownMultiDay := make(map[string]struct{}, len(dayOccs))
+	for _, occ := range dayOccs {
+		if occ.DayTotal > 1 && occ.UID != "" {
+			shownMultiDay[occ.CalendarID+":"+occ.UID] = struct{}{}
+		}
+	}
+
+	lookStart := m.selectedDay.AddDate(0, 0, 1)
+	lookEnd := lookStart.AddDate(0, 0, dayPaneUpcomingLookaheadDays)
+	futureOccs := m.store.OccurrencesInRange(lookStart, lookEnd, m.loc, false)
+
+	for offset := range dayPaneUpcomingLookaheadDays {
+		if len(m.upcomingFill) >= needed {
+			break
+		}
+		day := lookStart.AddDate(0, 0, offset)
+		for _, occ := range ical.ForDay(futureOccs, day) {
+			if occ.DayIndex > 1 && occ.UID != "" {
+				if _, alreadyShown := shownMultiDay[occ.CalendarID+":"+occ.UID]; alreadyShown {
+					continue
+				}
+			}
+			m.upcomingFill = append(m.upcomingFill, agendaEntry{
+				day: day,
+				occ: occ,
+			})
+			if occ.DayTotal > 1 && occ.UID != "" {
+				shownMultiDay[occ.CalendarID+":"+occ.UID] = struct{}{}
+			}
+			if len(m.upcomingFill) >= needed {
+				break
+			}
+		}
+	}
 }
 
 func (m Model) selectedDayOccurrences() []ical.Occurrence {
@@ -1076,6 +1128,22 @@ func (m Model) selectedDayOccurrences() []ical.Occurrence {
 		return m.weekCache[key]
 	}
 	return m.monthCache[key]
+}
+
+// activeDayListOccurrences returns the occurrences selectable in the active
+// day list: in Month view on today/future dates, this includes any upcoming
+// fill items rendered below the selected day's events.
+func (m Model) activeDayListOccurrences() []ical.Occurrence {
+	base := m.selectedDayOccurrences()
+	if m.view != viewMonth || len(m.upcomingFill) == 0 {
+		return base
+	}
+	out := make([]ical.Occurrence, 0, len(base)+len(m.upcomingFill))
+	out = append(out, base...)
+	for _, entry := range m.upcomingFill {
+		out = append(out, entry.occ)
+	}
+	return out
 }
 
 func (m Model) currentOccurrence() (ical.Occurrence, bool) {
@@ -1090,7 +1158,7 @@ func (m Model) currentOccurrence() (ical.Occurrence, bool) {
 		return m.agendaEntries[idx].occ, true
 	}
 
-	occs := m.selectedDayOccurrences()
+	occs := m.activeDayListOccurrences()
 	if len(occs) == 0 {
 		return ical.Occurrence{}, false
 	}

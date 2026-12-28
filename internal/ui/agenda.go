@@ -11,6 +11,11 @@ import (
 	"github.com/gtk32/moondial/internal/ical"
 )
 
+const (
+	minDayPaneUpcomingItems      = 3
+	dayPaneUpcomingLookaheadDays = 60
+)
+
 func (m Model) renderDayPane(width, height int) string {
 	innerWidth := max(width-4, 20)
 	innerHeight := max(height-2, 8)
@@ -19,11 +24,16 @@ func (m Model) renderDayPane(width, height int) string {
 	isToday := datefmt.SameDay(m.selectedDay, now)
 	occs := m.selectedDayOccurrences()
 
+	var upcoming []agendaEntry
+	if m.view == viewMonth {
+		upcoming = m.upcomingFill
+	}
+
 	var lines []string
 	header := m.theme.Title.Render(truncateWidth(m.formatter.DayHeader(m.selectedDay, now), innerWidth))
 	lines = append(lines, header, "")
 
-	if len(occs) == 0 {
+	if len(occs) == 0 && len(upcoming) == 0 {
 		if isToday {
 			lines = append(lines, m.renderNowLine(now, innerWidth), "")
 		}
@@ -42,7 +52,7 @@ func (m Model) renderDayPane(width, height int) string {
 		return m.wrapDayPane(strings.Join(lines, "\n"), width, height)
 	}
 
-	bodyLines := m.buildDayEventLines(occs, now, isToday, innerWidth)
+	bodyLines := m.buildDayEventLines(occs, upcoming, now, isToday, innerWidth)
 	avail := max(innerHeight-len(lines), 1)
 
 	// Keep the currently selected event in view when the list scrolls.
@@ -53,41 +63,75 @@ func (m Model) renderDayPane(width, height int) string {
 	return m.wrapDayPane(strings.Join(lines, "\n"), width, height)
 }
 
-func (m Model) buildDayEventLines(occs []ical.Occurrence, now time.Time, isToday bool, innerWidth int) []string {
+func (m Model) buildDayEventLines(occs []ical.Occurrence, upcoming []agendaEntry, now time.Time, isToday bool, innerWidth int) []string {
 	var lines []string
 
-	hasAllDay := false
-	nowInserted := !isToday
-
-	for i, occ := range occs {
-		selected := m.focus == paneDay && i == m.selectedEvent
-
-		if occ.AllDay {
-			if !hasAllDay {
-				lines = append(lines, m.theme.AllDayPill.Render("ALL DAY"))
-				hasAllDay = true
-			}
-			lines = append(lines, m.renderEventBlock(occ, selected, innerWidth)...)
-			continue
+	if len(occs) == 0 {
+		if isToday {
+			lines = append(lines, m.renderNowLine(now, innerWidth), "")
 		}
+		lines = append(lines, m.theme.Muted.Render("No events scheduled for this day."), "")
+	} else {
+		hasAllDay := false
+		nowInserted := !isToday
 
-		if hasAllDay && i > 0 && occs[i-1].AllDay {
+		for i, occ := range occs {
+			selected := m.focus == paneDay && i == m.selectedEvent
+
+			if occ.AllDay {
+				if !hasAllDay {
+					lines = append(lines, m.theme.AllDayPill.Render("ALL DAY"))
+					hasAllDay = true
+				}
+				lines = append(lines, m.renderEventBlock(occ, selected, innerWidth)...)
+				continue
+			}
+
+			if hasAllDay && i > 0 && occs[i-1].AllDay {
+				lines = append(lines, "")
+			}
+
+			if !nowInserted && now.Before(occ.Start) {
+				lines = append(lines, m.renderNowLine(now, innerWidth), "")
+				nowInserted = true
+			}
+
+			lines = append(lines, m.renderEventBlock(occ, selected, innerWidth)...)
 			lines = append(lines, "")
 		}
 
-		if !nowInserted && now.Before(occ.Start) {
+		if !nowInserted {
 			lines = append(lines, m.renderNowLine(now, innerWidth), "")
-			nowInserted = true
 		}
+	}
 
-		lines = append(lines, m.renderEventBlock(occ, selected, innerWidth)...)
+	if len(upcoming) > 0 {
+		lines = append(lines, m.renderUpcomingSection(upcoming, len(occs), now, innerWidth)...)
+	}
+
+	return lines
+}
+
+func (m Model) renderUpcomingSection(upcoming []agendaEntry, baseIndex int, now time.Time, innerWidth int) []string {
+	label := " Upcoming "
+	ruleLen := max((innerWidth-lipgloss.Width(label))/2, 2)
+	divider := m.theme.Muted.Render(strings.Repeat("─", ruleLen)) +
+		m.theme.PromptLabel.Render(label) +
+		m.theme.Muted.Render(strings.Repeat("─", max(innerWidth-ruleLen-lipgloss.Width(label), 2)))
+
+	lines := []string{divider, ""}
+	var lastDay time.Time
+
+	for i, entry := range upcoming {
+		if lastDay.IsZero() || !datefmt.SameDay(lastDay, entry.day) {
+			dayHdr := m.theme.PromptPreview.Bold(true).Render(truncateWidth(m.formatter.DayHeader(entry.day, now), innerWidth))
+			lines = append(lines, dayHdr)
+			lastDay = entry.day
+		}
+		selected := m.focus == paneDay && (baseIndex+i) == m.selectedEvent
+		lines = append(lines, m.renderEventBlock(entry.occ, selected, innerWidth)...)
 		lines = append(lines, "")
 	}
-
-	if !nowInserted {
-		lines = append(lines, m.renderNowLine(now, innerWidth))
-	}
-
 	return lines
 }
 
