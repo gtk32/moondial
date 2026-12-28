@@ -168,7 +168,7 @@ A compact single-line inline prompt:
 | `A` | **Quick-add** inline bar |
 | `e` | Edit event (local/safe events only) |
 | `d` | Safe delete event (confirmation + trash) |
-| `u` | Undo last deletion (current session) |
+| `u` | Undo last create, edit, or delete (Vim-style) |
 | `/` | Live search across title, location, description |
 | `c` | Calendar visibility filter popup |
 | `F` | Cycle date-format preset (`iso` -> `eu` -> `nl` -> `uk` -> `us`) |
@@ -224,6 +224,8 @@ time_format = "24h"             # "24h" | "12h" (optional; overrides preset defa
 week_start = "monday"           # "monday" | "sunday" (optional; overrides preset default)
 iso_weeks = true
 default_view = "month"          # "month" | "week" | "agenda"
+calendars_dir = "~/.local/share/calendars"
+default_calendar = "personal"
 
 [theme]
 preset = "moonfly-neon"         # "moonfly-neon" | "moonfly-classic"
@@ -235,9 +237,6 @@ secondary = "#ae81ff"
 [sync]
 command = ["vdirsyncer", "sync"]
 auto_reload = true
-
-calendars_dir = "~/.local/share/calendars"
-default_calendar = "personal"
 
 [[calendars]]
 id = "personal"
