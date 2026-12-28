@@ -20,8 +20,8 @@ func (m Model) renderDayPane(width, height int) string {
 	occs := m.selectedDayOccurrences()
 
 	var lines []string
-	header := m.theme.Title.Render(m.formatter.DayHeader(m.selectedDay, now))
-	lines = append(lines, truncateWidth(header, innerWidth), "")
+	header := m.theme.Title.Render(truncateWidth(m.formatter.DayHeader(m.selectedDay, now), innerWidth))
+	lines = append(lines, header, "")
 
 	if len(occs) == 0 {
 		if isToday {

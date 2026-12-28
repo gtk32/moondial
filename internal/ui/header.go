@@ -23,10 +23,10 @@ func (m Model) renderHeader(width int) string {
 	}
 	left := strings.Join(leftParts, "")
 
-	viewTab := m.theme.TabActive.Render("Month")
+	viewTabs := m.renderViewTabs()
 	fmtPill := m.theme.FormatBadge.Render("[" + strings.ToUpper(string(m.formatter.Preset)) + "]")
 
-	rightParts := []string{viewTab, " ", fmtPill}
+	rightParts := []string{viewTabs, " ", fmtPill}
 	if syncStatus := m.renderSyncStatus(); syncStatus != "" {
 		rightParts = append(rightParts, "  ", syncStatus)
 	}
@@ -45,6 +45,27 @@ func (m Model) renderHeader(width int) string {
 	}
 
 	return m.theme.HeaderBox.Width(width).Render(line)
+}
+
+func (m Model) renderViewTabs() string {
+	tabs := []struct {
+		mode  viewMode
+		label string
+	}{
+		{mode: viewMonth, label: "Month"},
+		{mode: viewWeek, label: "Week"},
+		{mode: viewAgenda, label: "Agenda"},
+	}
+
+	parts := make([]string, len(tabs))
+	for i, tab := range tabs {
+		if m.view == tab.mode {
+			parts[i] = m.theme.TabActive.Render(tab.label)
+		} else {
+			parts[i] = m.theme.TabInactive.Render(tab.label)
+		}
+	}
+	return strings.Join(parts, "")
 }
 
 func (m Model) renderSyncStatus() string {
@@ -92,12 +113,11 @@ func (m Model) renderFooter(width int) string {
 
 	line := " " + strings.Join(parts, sep)
 	if lipgloss.Width(line) > width {
-		// Compact fallback for narrow terminals.
 		compact := []string{
 			m.theme.HintKey.Render("hjkl") + " " + m.theme.HintDesc.Render("nav"),
+			m.theme.HintKey.Render("1/2/3") + " " + m.theme.HintDesc.Render("view"),
 			m.theme.HintKey.Render("a/A") + " " + m.theme.HintDesc.Render("new"),
 			m.theme.HintKey.Render("g") + " " + m.theme.HintDesc.Render("goto"),
-			m.theme.HintKey.Render("F") + " " + m.theme.HintDesc.Render("fmt"),
 			m.theme.HintKey.Render("?") + " " + m.theme.HintDesc.Render("help"),
 			m.theme.HintKey.Render("q") + " " + m.theme.HintDesc.Render("quit"),
 		}

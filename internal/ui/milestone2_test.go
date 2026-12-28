@@ -133,7 +133,7 @@ func TestProtectedEventBlocksDeleteAndSyncFlow(t *testing.T) {
 		End:        time.Date(2026, 12, 23, 11, 0, 0, 0, time.UTC),
 		Protected:  true,
 	})
-	m.refreshMonthCache()
+	m.refreshCaches()
 
 	// Attempting to delete must stay in modeNormal and show an error toast.
 	m, _ = updateModel(t, m, keyPress("d"))

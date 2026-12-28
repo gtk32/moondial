@@ -6,8 +6,9 @@ type helpEntry struct {
 }
 
 var helpEntries = []helpEntry{
-	{key: "h j k l / arrows", desc: "Navigate days (month grid) or events (day pane)"},
-	{key: "H / L  or  [ / ]", desc: "Previous / next month"},
+	{key: "h j k l / arrows", desc: "Navigate days (month/week) or events (day/agenda)"},
+	{key: "H / L  or  [ / ]", desc: "Previous / next month (month view) or week (week/agenda)"},
+	{key: "1 / 2 / 3", desc: "Switch view: Month+Day / Week / Agenda"},
 	{key: "t", desc: "Jump to today"},
 	{key: "g", desc: "Jump to date, ISO week (W14), or offset (+7d)"},
 	{key: "Tab", desc: "Switch focus between month and day panes"},
@@ -25,6 +26,7 @@ var helpEntries = []helpEntry{
 
 var footerHints = []helpEntry{
 	{key: "hjkl", desc: "nav"},
+	{key: "1/2/3", desc: "view"},
 	{key: "Enter", desc: "details"},
 	{key: "a/A", desc: "new"},
 	{key: "d", desc: "del"},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
@@ -30,6 +31,14 @@ const (
 	modeDetail
 	modeForm
 	modeConfirmDelete
+)
+
+type viewMode int
+
+const (
+	viewMonth viewMode = iota
+	viewWeek
+	viewAgenda
 )
 
 type focusPane int
@@ -86,9 +95,11 @@ type Model struct {
 	height int
 
 	mode          uiMode
+	view          viewMode
 	focus         focusPane
 	selectedDay   time.Time
 	selectedEvent int
+	agendaIndex   int
 
 	gotoInput  textinput.Model
 	quickInput textinput.Model
@@ -110,7 +121,9 @@ type Model struct {
 	toastErr bool
 	toastSeq int
 
-	monthCache map[string][]ical.Occurrence
+	monthCache    map[string][]ical.Occurrence
+	weekCache     map[string][]ical.Occurrence
+	agendaEntries []agendaEntry
 }
 
 // NewModel builds the root moondial Bubble Tea v2 model.
@@ -182,14 +195,16 @@ func NewModel(cfg config.Config, st *store.Store, opts Options) (Model, error) {
 		width:       defaultWidth,
 		height:      defaultHeight,
 		mode:        modeNormal,
+		view:        parseDefaultView(cfg.DefaultView),
 		focus:       paneMonth,
 		selectedDay: datefmt.DateOnly(nowFunc()),
 		gotoInput:   gotoTI,
 		quickInput:  quickTI,
 		spinner:     sp,
 		monthCache:  make(map[string][]ical.Occurrence),
+		weekCache:   make(map[string][]ical.Occurrence),
 	}
-	m.refreshMonthCache()
+	m.refreshCaches()
 	return m, nil
 }
 
@@ -333,7 +348,8 @@ func (m Model) handleQuickAddKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "enter":
-		res, err := ParseQuickAdd(m.quickInput.Value(), m.selectedDay, m.cfg.DefaultCalendar, m.calendars())
+		targetDay := m.activeEventDay()
+		res, err := ParseQuickAdd(m.quickInput.Value(), targetDay, m.cfg.DefaultCalendar, m.calendars())
 		if err != nil {
 			return m, m.setToast(err.Error(), true)
 		}
@@ -342,7 +358,7 @@ func (m Model) handleQuickAddKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m.mode = modeNormal
 		m.quickInput.Blur()
-		m.refreshMonthCache()
+		m.refreshCaches()
 		return m, m.setToast(fmt.Sprintf("✓ Created in [%s]", res.Calendar.Name), false)
 	}
 
@@ -417,7 +433,7 @@ func (m Model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.setToast("Save failed: "+err.Error(), true)
 		}
 		m.selectDay(saved.Start)
-		m.refreshMonthCache()
+		m.refreshCaches()
 
 		calName := data.CalendarID
 		if cal, ok := m.store.CalendarByID(data.CalendarID); ok {
@@ -446,8 +462,8 @@ func (m Model) handleConfirmDeleteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 			return m, m.setToast("Delete failed: "+err.Error(), true)
 		}
 		m.undoStack = append(m.undoStack, rec)
-		m.refreshMonthCache()
-		m.clampSelectedEvent()
+		m.refreshCaches()
+		m.clampSelections()
 		return m, m.setToast(fmt.Sprintf("Deleted %q (press u to undo)", rec.Summary), false)
 	}
 	return m, nil
@@ -464,13 +480,30 @@ func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeHelp
 		return m, nil
 
+	case "1":
+		m.view = viewMonth
+		m.clampSelections()
+		return m, nil
+
+	case "2":
+		m.view = viewWeek
+		m.clampSelections()
+		return m, nil
+
+	case "3":
+		m.view = viewAgenda
+		m.clampSelections()
+		return m, nil
+
 	case "tab":
-		if m.focus == paneMonth {
-			m.focus = paneDay
-		} else {
-			m.focus = paneMonth
+		if m.view == viewMonth {
+			if m.focus == paneMonth {
+				m.focus = paneDay
+			} else {
+				m.focus = paneMonth
+			}
+			m.clampSelections()
 		}
-		m.clampSelectedEvent()
 		return m, nil
 
 	case "enter":
@@ -513,7 +546,7 @@ func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case "F":
 		m.formatter = m.formatter.NextPreset()
-		m.refreshMonthCache()
+		m.refreshCaches()
 		return m, m.setToast("Date format: "+m.formatter.PresetLabel(), false)
 
 	case "r":
@@ -523,20 +556,39 @@ func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.triggerSync()
 
 	case "H", "[":
-		m.selectDay(m.selectedDay.AddDate(0, -1, 0))
+		if m.view == viewMonth {
+			m.selectDay(m.selectedDay.AddDate(0, -1, 0))
+		} else {
+			m.selectDay(m.selectedDay.AddDate(0, 0, -7))
+		}
 		return m, nil
 
 	case "L", "]":
-		m.selectDay(m.selectedDay.AddDate(0, 1, 0))
+		if m.view == viewMonth {
+			m.selectDay(m.selectedDay.AddDate(0, 1, 0))
+		} else {
+			m.selectDay(m.selectedDay.AddDate(0, 0, 7))
+		}
 		return m, nil
 	}
 
-	if m.focus == paneMonth {
-		m.handleMonthNav(key)
-	} else {
-		m.handleDayNav(key)
-	}
+	m.handleDirectionalNav(key)
 	return m, nil
+}
+
+func (m *Model) handleDirectionalNav(key string) {
+	switch m.view {
+	case viewWeek:
+		m.handleDayNav(key)
+	case viewAgenda:
+		m.handleAgendaNav(key)
+	default:
+		if m.focus == paneMonth {
+			m.handleMonthNav(key)
+		} else {
+			m.handleDayNav(key)
+		}
+	}
 }
 
 func (m Model) openNewEventForm() (tea.Model, tea.Cmd) {
@@ -546,7 +598,7 @@ func (m Model) openNewEventForm() (tea.Model, tea.Cmd) {
 	}
 
 	form, data := newEventForm(
-		m.selectedDay,
+		m.activeEventDay(),
 		m.now(),
 		m.formatter,
 		writable,
@@ -601,8 +653,8 @@ func (m Model) undoLastDelete() (tea.Model, tea.Cmd) {
 	}
 
 	m.undoStack = m.undoStack[:lastIdx]
-	m.refreshMonthCache()
-	m.clampSelectedEvent()
+	m.refreshCaches()
+	m.clampSelections()
 	return m, m.setToast(fmt.Sprintf("✓ Restored %q", rec.Summary), false)
 }
 
@@ -612,8 +664,8 @@ func (m Model) triggerManualReload() (tea.Model, tea.Cmd) {
 		return m, m.setToast("Reload failed: "+err.Error(), true)
 	}
 	m.store = st
-	m.refreshMonthCache()
-	m.clampSelectedEvent()
+	m.refreshCaches()
+	m.clampSelections()
 	return m, m.setToast(fmt.Sprintf("Reloaded %d events", len(st.Events)), false)
 }
 
@@ -643,8 +695,8 @@ func (m Model) handleSyncDone(msg syncDoneMsg) (tea.Model, tea.Cmd) {
 		return m, m.setToast("Synced, but reload failed: "+err.Error(), true)
 	}
 	m.store = st
-	m.refreshMonthCache()
-	m.clampSelectedEvent()
+	m.refreshCaches()
+	m.clampSelections()
 	return m, m.setToast(fmt.Sprintf("✓ Synced (%d events)", len(st.Events)), false)
 }
 
@@ -652,8 +704,8 @@ func (m Model) handleWatchReload() (tea.Model, tea.Cmd) {
 	st, err := m.reloadFunc()
 	if err == nil {
 		m.store = st
-		m.refreshMonthCache()
-		m.clampSelectedEvent()
+		m.refreshCaches()
+		m.clampSelections()
 	}
 	if m.watchCh != nil {
 		return m, waitForWatchEvent(m.watchCh)
@@ -691,52 +743,115 @@ func (m *Model) handleDayNav(key string) {
 	}
 }
 
+func (m *Model) handleAgendaNav(key string) {
+	switch key {
+	case "k", "up":
+		if m.agendaIndex > 0 {
+			m.agendaIndex--
+		}
+	case "j", "down":
+		if maxIdx := len(m.agendaEntries) - 1; m.agendaIndex < maxIdx {
+			m.agendaIndex++
+		}
+	case "h", "left":
+		m.selectDay(m.selectedDay.AddDate(0, 0, -1))
+	case "l", "right":
+		m.selectDay(m.selectedDay.AddDate(0, 0, 1))
+	}
+}
+
 func (m *Model) selectDay(target time.Time) {
-	prevYear, prevMonth := m.selectedDay.Year(), m.selectedDay.Month()
 	m.selectedDay = datefmt.DateOnly(target.In(m.loc))
 	m.selectedEvent = 0
-
-	if m.selectedDay.Year() != prevYear || m.selectedDay.Month() != prevMonth {
-		m.refreshMonthCache()
-	}
+	m.agendaIndex = 0
+	m.refreshCaches()
 }
 
-func (m *Model) clampSelectedEvent() {
-	count := len(m.selectedDayOccurrences())
-	if count == 0 {
+func (m *Model) clampSelections() {
+	dayCount := len(m.selectedDayOccurrences())
+	if dayCount == 0 {
 		m.selectedEvent = 0
-		return
+	} else if m.selectedEvent >= dayCount {
+		m.selectedEvent = dayCount - 1
 	}
-	if m.selectedEvent >= count {
-		m.selectedEvent = count - 1
+
+	agendaCount := len(m.agendaEntries)
+	if agendaCount == 0 {
+		m.agendaIndex = 0
+	} else if m.agendaIndex >= agendaCount {
+		m.agendaIndex = agendaCount - 1
 	}
 }
 
-func (m *Model) refreshMonthCache() {
+func (m *Model) refreshCaches() {
 	m.monthCache = make(map[string][]ical.Occurrence)
+	m.weekCache = make(map[string][]ical.Occurrence)
+	m.agendaEntries = nil
+
 	if m.store == nil {
 		return
 	}
 
+	// 1. Month grid cache (42 days).
 	firstOfMonth := time.Date(m.selectedDay.Year(), m.selectedDay.Month(), 1, 0, 0, 0, 0, m.loc)
 	gridStart := m.formatter.StartOfWeek(firstOfMonth)
 	gridEnd := gridStart.AddDate(0, 0, 42)
-
-	occs := m.store.OccurrencesInRange(gridStart, gridEnd, m.loc, false)
+	monthOccs := m.store.OccurrencesInRange(gridStart, gridEnd, m.loc, false)
 	for offset := range 42 {
 		day := gridStart.AddDate(0, 0, offset)
-		dayOccs := ical.ForDay(occs, day)
+		dayOccs := ical.ForDay(monthOccs, day)
 		if len(dayOccs) > 0 {
 			m.monthCache[dayKey(day)] = dayOccs
+		}
+	}
+
+	// 2. Week cache (exact 7 days of the selected week, even across month boundaries).
+	weekStart := m.formatter.StartOfWeek(m.selectedDay)
+	weekEnd := weekStart.AddDate(0, 0, 7)
+	weekOccs := m.store.OccurrencesInRange(weekStart, weekEnd, m.loc, false)
+	for offset := range 7 {
+		day := weekStart.AddDate(0, 0, offset)
+		dayOccs := ical.ForDay(weekOccs, day)
+		if len(dayOccs) > 0 {
+			m.weekCache[dayKey(day)] = dayOccs
+		}
+	}
+
+	// 3. Agenda cache (next 30 days starting at selectedDay).
+	agendaStart := datefmt.DateOnly(m.selectedDay)
+	agendaEnd := agendaStart.AddDate(0, 0, agendaDaysWindow)
+	agendaOccs := m.store.OccurrencesInRange(agendaStart, agendaEnd, m.loc, false)
+	for offset := range agendaDaysWindow {
+		day := agendaStart.AddDate(0, 0, offset)
+		for _, occ := range ical.ForDay(agendaOccs, day) {
+			m.agendaEntries = append(m.agendaEntries, agendaEntry{
+				day: day,
+				occ: occ,
+			})
 		}
 	}
 }
 
 func (m Model) selectedDayOccurrences() []ical.Occurrence {
-	return m.monthCache[dayKey(m.selectedDay)]
+	key := dayKey(m.selectedDay)
+	if m.view == viewWeek {
+		return m.weekCache[key]
+	}
+	return m.monthCache[key]
 }
 
 func (m Model) currentOccurrence() (ical.Occurrence, bool) {
+	if m.view == viewAgenda {
+		if len(m.agendaEntries) == 0 {
+			return ical.Occurrence{}, false
+		}
+		idx := m.agendaIndex
+		if idx < 0 || idx >= len(m.agendaEntries) {
+			idx = 0
+		}
+		return m.agendaEntries[idx].occ, true
+	}
+
 	occs := m.selectedDayOccurrences()
 	if len(occs) == 0 {
 		return ical.Occurrence{}, false
@@ -746,6 +861,13 @@ func (m Model) currentOccurrence() (ical.Occurrence, bool) {
 		idx = 0
 	}
 	return occs[idx], true
+}
+
+func (m Model) activeEventDay() time.Time {
+	if m.view == viewAgenda && m.agendaIndex >= 0 && m.agendaIndex < len(m.agendaEntries) {
+		return m.agendaEntries[m.agendaIndex].day
+	}
+	return m.selectedDay
 }
 
 func (m Model) calendars() []store.Calendar {
@@ -809,6 +931,19 @@ func (m Model) renderLayout() string {
 	bodyHeight := max(h-headerHeight-footerHeight, 10)
 
 	var body string
+	switch m.view {
+	case viewWeek:
+		body = m.renderWeekView(w, bodyHeight)
+	case viewAgenda:
+		body = m.renderAgendaView(w, bodyHeight)
+	default:
+		body = m.renderMonthSplitBody(w, bodyHeight)
+	}
+
+	return lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
+}
+
+func (m Model) renderMonthSplitBody(w, bodyHeight int) string {
 	if w >= splitMinWidth {
 		monthWidth := 41
 		if !m.formatter.ISOWeeks {
@@ -817,16 +952,23 @@ func (m Model) renderLayout() string {
 		dayWidth := max(w-monthWidth-1, 30)
 		left := m.renderMonthPane(monthWidth, bodyHeight)
 		right := m.renderDayPane(dayWidth, bodyHeight)
-		body = lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
-	} else {
-		if m.focus == paneMonth {
-			body = m.renderMonthPane(w, bodyHeight)
-		} else {
-			body = m.renderDayPane(w, bodyHeight)
-		}
+		return lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
 	}
+	if m.focus == paneMonth {
+		return m.renderMonthPane(w, bodyHeight)
+	}
+	return m.renderDayPane(w, bodyHeight)
+}
 
-	return lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
+func parseDefaultView(raw string) viewMode {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "week":
+		return viewWeek
+	case "agenda":
+		return viewAgenda
+	default:
+		return viewMonth
+	}
 }
 
 func dayKey(t time.Time) string {
