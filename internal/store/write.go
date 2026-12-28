@@ -25,6 +25,16 @@ type TrashRecord struct {
 	TrashPath    string
 }
 
+// EditRecord tracks the previous .ics contents of an edited event so Vim-style
+// undo can restore the exact prior version atomically.
+type EditRecord struct {
+	CalendarID    string
+	UID           string
+	Summary       string
+	FilePath      string
+	PreviousBytes []byte
+}
+
 // WritableCalendars returns all non-read-only calendars in configured order.
 func (s *Store) WritableCalendars() []Calendar {
 	out := make([]Calendar, 0, len(s.Calendars))
@@ -85,6 +95,114 @@ func (s *Store) CreateEvent(calID string, ev ical.Event, now time.Time) (ical.Ev
 	s.Events = append(s.Events, ev)
 	sortEvents(s.Events)
 	return ev, nil
+}
+
+// UpdateEvent atomically overwrites an existing local, editable event's .ics
+// file while preserving its UID, returning an EditRecord for session undo.
+func (s *Store) UpdateEvent(oldEv, newEv ical.Event, now time.Time) (ical.Event, EditRecord, error) {
+	cal, ok := s.CalendarByID(oldEv.CalendarID)
+	if !ok {
+		return ical.Event{}, EditRecord{}, fmt.Errorf("calendar %q not found", oldEv.CalendarID)
+	}
+	if cal.ReadOnly {
+		return ical.Event{}, EditRecord{}, fmt.Errorf("calendar %q is read-only", cal.Name)
+	}
+	if oldEv.Protected {
+		return ical.Event{}, EditRecord{}, errors.New("cannot edit protected external event")
+	}
+	if strings.TrimSpace(oldEv.FilePath) == "" {
+		return ical.Event{}, EditRecord{}, errors.New("event has no backing .ics file")
+	}
+	if err := VerifyInsideDir(cal.Path, oldEv.FilePath); err != nil {
+		return ical.Event{}, EditRecord{}, fmt.Errorf("refusing to edit outside calendar dir: %w", err)
+	}
+
+	prevBytes, err := readBoundedFile(oldEv.FilePath)
+	if err != nil {
+		return ical.Event{}, EditRecord{}, fmt.Errorf("read existing event: %w", err)
+	}
+
+	newEv.UID = oldEv.UID
+	newEv.CalendarID = cal.ID
+	newEv.FilePath = oldEv.FilePath
+
+	payload, err := ical.FormatICS(newEv, now)
+	if err != nil {
+		return ical.Event{}, EditRecord{}, fmt.Errorf("format updated event: %w", err)
+	}
+
+	if err := writeFileAtomic(cal.Path, oldEv.FilePath, payload); err != nil {
+		return ical.Event{}, EditRecord{}, err
+	}
+
+	if newEv.End.IsZero() {
+		if newEv.AllDay {
+			newEv.End = newEv.Start.AddDate(0, 0, 1)
+		} else {
+			newEv.End = newEv.Start.Add(time.Hour)
+		}
+	}
+
+	s.removeEventsByFilePath(oldEv.FilePath)
+	s.Events = append(s.Events, newEv)
+	sortEvents(s.Events)
+
+	return newEv, EditRecord{
+		CalendarID:    cal.ID,
+		UID:           oldEv.UID,
+		Summary:       oldEv.Summary,
+		FilePath:      oldEv.FilePath,
+		PreviousBytes: prevBytes,
+	}, nil
+}
+
+// RestoreEditedEvent writes the previous bytes from an EditRecord back to disk
+// atomically and reloads the event into the in-memory store.
+func (s *Store) RestoreEditedEvent(rec EditRecord, loc *time.Location) error {
+	if loc == nil {
+		loc = time.Local
+	}
+	cal, ok := s.CalendarByID(rec.CalendarID)
+	if !ok {
+		return fmt.Errorf("calendar %q not found", rec.CalendarID)
+	}
+	if cal.ReadOnly {
+		return fmt.Errorf("calendar %q is read-only", cal.Name)
+	}
+	if err := VerifyInsideDir(cal.Path, rec.FilePath); err != nil {
+		return fmt.Errorf("refusing to restore outside calendar dir: %w", err)
+	}
+
+	if err := writeFileAtomic(cal.Path, rec.FilePath, rec.PreviousBytes); err != nil {
+		return err
+	}
+
+	parsed, err := loadICSFile(cal.Path, rec.FilePath, cal.ID, loc)
+	if err != nil {
+		return err
+	}
+
+	s.removeEventsByFilePath(rec.FilePath)
+	s.Events = append(s.Events, parsed...)
+	sortEvents(s.Events)
+	return nil
+}
+
+func readBoundedFile(path string) ([]byte, error) {
+	in, err := os.Open(path) // #nosec G304 -- caller verified path inside calendar dir
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = in.Close() }()
+
+	data, err := io.ReadAll(io.LimitReader(in, maxICSFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxICSFileBytes {
+		return nil, fmt.Errorf("%q exceeds maximum size", path)
+	}
+	return data, nil
 }
 
 // DeleteEvent moves a local, editable event's .ics file into the local trash

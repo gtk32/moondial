@@ -119,14 +119,16 @@ func (m Model) renderEventBlock(occ ical.Occurrence, selected bool, innerWidth i
 	badgeWidth := lipgloss.Width(badgeStr)
 
 	// Budget remaining width for summary text cleanly.
-	maxSummary := max(innerWidth-3-calTagWidth-badgeWidth-2, 8)
+	maxSummary := max(innerWidth-5-calTagWidth-badgeWidth-2, 8)
 	trimmedSummary := truncateWidth(summary, maxSummary)
 
+	prefix := "  "
 	titleStyle := m.theme.Title
 	if selected {
-		titleStyle = m.theme.ActiveRow.Bold(true)
+		prefix = m.theme.SelectionArrow.Render("▸ ")
+		titleStyle = m.theme.ActiveRow
 	}
-	left := bar + " " + titleStyle.Render(trimmedSummary) + badgeStr
+	left := prefix + bar + " " + titleStyle.Render(trimmedSummary) + badgeStr
 
 	gap := innerWidth - lipgloss.Width(left) - calTagWidth
 	var mainLine string

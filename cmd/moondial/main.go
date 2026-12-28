@@ -39,12 +39,19 @@ func run() error {
 		return err
 	}
 
-	st, err := store.Load(cfg, time.Local)
+	cacheDir, _ := config.DefaultCacheDir()
+	st, err := store.LoadWithCache(cfg, time.Local, cacheDir)
 	if err != nil {
 		return fmt.Errorf("load calendars: %w", err)
 	}
 
-	opts := ui.Options{Loc: time.Local}
+	opts := ui.Options{
+		Loc: time.Local,
+		Reload: func() (*store.Store, error) {
+			return store.LoadWithCache(cfg, time.Local, cacheDir)
+		},
+	}
+
 	if cfg.Sync.AutoReload {
 		dirs := make([]string, 0, len(st.Calendars))
 		for _, cal := range st.Calendars {

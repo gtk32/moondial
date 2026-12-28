@@ -87,8 +87,11 @@ func (m Model) renderDetailOverlay(width, height int) string {
 
 	// Footer actions.
 	var actions []string
-	if m.canDeleteOccurrence(occ) == nil {
-		actions = append(actions, m.theme.HintKey.Render("[d]")+" "+m.theme.HintDesc.Render("delete"))
+	if m.canModifyOccurrence(occ) == nil {
+		actions = append(actions,
+			m.theme.HintKey.Render("[e]")+" "+m.theme.HintDesc.Render("edit"),
+			m.theme.HintKey.Render("[d]")+" "+m.theme.HintDesc.Render("delete"),
+		)
 	} else {
 		actions = append(actions, m.theme.Muted.Render("read-only"))
 	}
@@ -146,7 +149,11 @@ func (m Model) renderFormOverlay(width, height int) string {
 	if m.eventForm == nil {
 		return ""
 	}
-	title := m.theme.RenderBrand("󰃭 New Event")
+	heading := "󰃭 New Event"
+	if m.editingEvent != nil {
+		heading = "󰏫 Edit Event"
+	}
+	title := m.theme.RenderBrand(heading)
 	hint := m.theme.Muted.Render("Tab / Shift+Tab fields · Enter next/save · Esc cancel")
 	body := strings.Join([]string{title, "", m.eventForm.View(), "", hint}, "\n")
 	box := m.theme.ModalBox.Render(body)

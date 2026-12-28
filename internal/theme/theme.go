@@ -55,6 +55,7 @@ type Theme struct {
 	Body           lipgloss.Style
 	Muted          lipgloss.Style
 	ActiveRow      lipgloss.Style
+	SelectionArrow lipgloss.Style
 	HintKey        lipgloss.Style
 	HintDesc       lipgloss.Style
 	ToastInfo      lipgloss.Style
@@ -174,8 +175,13 @@ func New(cfg config.ThemeConfig) Theme {
 		Foreground(lipgloss.Color(p.TextMuted))
 
 	t.ActiveRow = lipgloss.NewStyle().
+		Bold(true).
 		Background(lipgloss.Color(p.SurfaceActive)).
-		Foreground(lipgloss.Color(p.TextPrimary))
+		Foreground(lipgloss.Color("#ffffff"))
+
+	t.SelectionArrow = lipgloss.NewStyle().
+		Bold(true).
+		Foreground(lipgloss.Color(p.BorderFocus))
 
 	t.HintKey = lipgloss.NewStyle().
 		Bold(true).
@@ -280,7 +286,7 @@ func neonPalette() Palette {
 	return Palette{
 		Canvas:         "#080808",
 		Surface:        "#101116",
-		SurfaceActive:  "#191b24",
+		SurfaceActive:  "#282c3e",
 		BorderInactive: "#323437",
 		BorderFocus:    "#ff5189",
 		Secondary:      "#ae81ff",
@@ -299,7 +305,7 @@ func classicPalette() Palette {
 	return Palette{
 		Canvas:         "#080808",
 		Surface:        "#101116",
-		SurfaceActive:  "#1c1c1c",
+		SurfaceActive:  "#2b2e3b",
 		BorderInactive: "#323437",
 		BorderFocus:    "#80a0ff",
 		Secondary:      "#74b2ff",

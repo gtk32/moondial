@@ -31,6 +31,8 @@ const (
 	modeDetail
 	modeForm
 	modeConfirmDelete
+	modeSearch
+	modeFilter
 )
 
 type viewMode int
@@ -47,6 +49,21 @@ const (
 	paneMonth focusPane = iota
 	paneDay
 )
+
+type undoKind int
+
+const (
+	undoCreate undoKind = iota
+	undoDelete
+	undoEdit
+)
+
+type undoEntry struct {
+	kind    undoKind
+	created ical.Event
+	trash   store.TrashRecord
+	edit    store.EditRecord
+}
 
 const (
 	defaultWidth  = 100
@@ -101,17 +118,23 @@ type Model struct {
 	selectedEvent int
 	agendaIndex   int
 
-	gotoInput  textinput.Model
-	quickInput textinput.Model
+	gotoInput   textinput.Model
+	quickInput  textinput.Model
+	searchInput textinput.Model
+
+	searchResults []ical.Occurrence
+	searchIndex   int
+	filterIndex   int
 
 	detailOcc      ical.Occurrence
 	detailViewport viewport.Model
 
 	eventForm     *huh.Form
 	eventFormData *eventFormData
+	editingEvent  *ical.Event
 
 	deleteOcc ical.Occurrence
-	undoStack []store.TrashRecord
+	undoStack []undoEntry
 
 	spinner    spinner.Model
 	syncing    bool
@@ -176,6 +199,12 @@ func NewModel(cfg config.Config, st *store.Store, opts Options) (Model, error) {
 	quickTI.CharLimit = 120
 	quickTI.SetWidth(34)
 
+	searchTI := textinput.New()
+	searchTI.Prompt = ""
+	searchTI.Placeholder = "Type to filter by title, location, or notes..."
+	searchTI.CharLimit = 80
+	searchTI.SetWidth(46)
+
 	sp := spinner.New(
 		spinner.WithSpinner(spinner.MiniDot),
 		spinner.WithStyle(lipgloss.NewStyle().Foreground(lipgloss.Color(th.Palette.BorderFocus))),
@@ -200,6 +229,7 @@ func NewModel(cfg config.Config, st *store.Store, opts Options) (Model, error) {
 		selectedDay: datefmt.DateOnly(nowFunc()),
 		gotoInput:   gotoTI,
 		quickInput:  quickTI,
+		searchInput: searchTI,
 		spinner:     sp,
 		monthCache:  make(map[string][]ical.Occurrence),
 		weekCache:   make(map[string][]ical.Occurrence),
@@ -275,6 +305,10 @@ func (m Model) updateActiveWidget(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.quickInput, cmd = m.quickInput.Update(msg)
 		return m, cmd
+	case modeSearch:
+		var cmd tea.Cmd
+		m.searchInput, cmd = m.searchInput.Update(msg)
+		return m, cmd
 	case modeForm:
 		return m.updateForm(msg)
 	case modeDetail:
@@ -298,6 +332,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleGotoKey(msg)
 	case modeQuickAdd:
 		return m.handleQuickAddKey(msg)
+	case modeSearch:
+		return m.handleSearchKey(msg)
+	case modeFilter:
+		return m.handleFilterKey(msg)
 	case modeDetail:
 		return m.handleDetailKey(msg)
 	case modeForm:
@@ -353,9 +391,11 @@ func (m Model) handleQuickAddKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if err != nil {
 			return m, m.setToast(err.Error(), true)
 		}
-		if _, err := m.store.CreateEvent(res.Calendar.ID, res.Event, m.now()); err != nil {
+		saved, err := m.store.CreateEvent(res.Calendar.ID, res.Event, m.now())
+		if err != nil {
 			return m, m.setToast("Save failed: "+err.Error(), true)
 		}
+		m.undoStack = append(m.undoStack, undoEntry{kind: undoCreate, created: saved})
 		m.mode = modeNormal
 		m.quickInput.Blur()
 		m.refreshCaches()
@@ -367,11 +407,85 @@ func (m Model) handleQuickAddKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+func (m Model) handleSearchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.mode = modeNormal
+		m.searchInput.Blur()
+		return m, nil
+
+	case "up", "ctrl+p":
+		if m.searchIndex > 0 {
+			m.searchIndex--
+		}
+		return m, nil
+
+	case "down", "ctrl+n":
+		if m.searchIndex < len(m.searchResults)-1 {
+			m.searchIndex++
+		}
+		return m, nil
+
+	case "enter":
+		if len(m.searchResults) == 0 {
+			m.mode = modeNormal
+			m.searchInput.Blur()
+			return m, nil
+		}
+		picked := m.searchResults[m.searchIndex]
+		m.mode = modeNormal
+		m.searchInput.Blur()
+		m.selectDay(picked.Start)
+		m.selectMatchingOccurrence(picked.UID)
+		return m, m.setToast("Jumped to "+picked.Summary, false)
+	}
+
+	prev := m.searchInput.Value()
+	var cmd tea.Cmd
+	m.searchInput, cmd = m.searchInput.Update(msg)
+	if m.searchInput.Value() != prev {
+		m.refreshSearchResults()
+	}
+	return m, cmd
+}
+
+func (m Model) handleFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	cals := m.calendars()
+	switch msg.String() {
+	case "esc", "c", "q":
+		m.mode = modeNormal
+		return m, nil
+
+	case "k", "up":
+		if m.filterIndex > 0 {
+			m.filterIndex--
+		}
+		return m, nil
+
+	case "j", "down":
+		if m.filterIndex < len(cals)-1 {
+			m.filterIndex++
+		}
+		return m, nil
+
+	case "space", "enter":
+		if len(cals) > 0 && m.filterIndex < len(cals) {
+			m.store.ToggleHidden(cals[m.filterIndex].ID)
+			m.refreshCaches()
+			m.clampSelections()
+		}
+		return m, nil
+	}
+	return m, nil
+}
+
 func (m Model) handleDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "q", "enter":
 		m.mode = modeNormal
 		return m, nil
+	case "e":
+		return m.openEditEventForm(m.detailOcc)
 	case "d":
 		return m.requestDelete(m.detailOcc)
 	case "j", "down":
@@ -392,10 +506,12 @@ func (m Model) handleDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "esc" {
-		m.mode = modeNormal
-		m.eventForm = nil
-		m.eventFormData = nil
-		return m, m.setToast("Cancelled new event", false)
+		label := "Cancelled new event"
+		if m.editingEvent != nil {
+			label = "Cancelled edit"
+		}
+		m.clearFormState()
+		return m, m.setToast(label, false)
 	}
 	return m.updateForm(msg)
 }
@@ -413,36 +529,61 @@ func (m Model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch m.eventForm.State {
 	case huh.StateAborted:
-		m.mode = modeNormal
-		m.eventForm = nil
-		m.eventFormData = nil
-		return m, m.setToast("Cancelled new event", false)
+		label := "Cancelled new event"
+		if m.editingEvent != nil {
+			label = "Cancelled edit"
+		}
+		m.clearFormState()
+		return m, m.setToast(label, false)
 
 	case huh.StateCompleted:
-		data := m.eventFormData
-		m.mode = modeNormal
-		m.eventForm = nil
-		m.eventFormData = nil
-
-		ev, err := buildEventFromForm(data, m.now(), m.formatter)
-		if err != nil {
-			return m, m.setToast(err.Error(), true)
-		}
-		saved, err := m.store.CreateEvent(data.CalendarID, ev, m.now())
-		if err != nil {
-			return m, m.setToast("Save failed: "+err.Error(), true)
-		}
-		m.selectDay(saved.Start)
-		m.refreshCaches()
-
-		calName := data.CalendarID
-		if cal, ok := m.store.CalendarByID(data.CalendarID); ok {
-			calName = cal.Name
-		}
-		return m, m.setToast(fmt.Sprintf("✓ Created in [%s]", calName), false)
+		return m.commitForm()
 	}
 
 	return m, cmd
+}
+
+func (m Model) commitForm() (tea.Model, tea.Cmd) {
+	data := m.eventFormData
+	editing := m.editingEvent
+	m.clearFormState()
+
+	ev, err := buildEventFromForm(data, m.now(), m.formatter)
+	if err != nil {
+		return m, m.setToast(err.Error(), true)
+	}
+
+	if editing != nil {
+		updated, rec, err := m.store.UpdateEvent(*editing, ev, m.now())
+		if err != nil {
+			return m, m.setToast("Update failed: "+err.Error(), true)
+		}
+		m.undoStack = append(m.undoStack, undoEntry{kind: undoEdit, edit: rec})
+		m.selectDay(updated.Start)
+		m.selectMatchingOccurrence(updated.UID)
+		return m, m.setToast(fmt.Sprintf("✓ Updated %q", updated.Summary), false)
+	}
+
+	saved, err := m.store.CreateEvent(data.CalendarID, ev, m.now())
+	if err != nil {
+		return m, m.setToast("Save failed: "+err.Error(), true)
+	}
+	m.undoStack = append(m.undoStack, undoEntry{kind: undoCreate, created: saved})
+	m.selectDay(saved.Start)
+	m.selectMatchingOccurrence(saved.UID)
+
+	calName := data.CalendarID
+	if cal, ok := m.store.CalendarByID(data.CalendarID); ok {
+		calName = cal.Name
+	}
+	return m, m.setToast(fmt.Sprintf("✓ Created in [%s]", calName), false)
+}
+
+func (m *Model) clearFormState() {
+	m.mode = modeNormal
+	m.eventForm = nil
+	m.eventFormData = nil
+	m.editingEvent = nil
 }
 
 func (m Model) handleConfirmDeleteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -461,7 +602,7 @@ func (m Model) handleConfirmDeleteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 		if err != nil {
 			return m, m.setToast("Delete failed: "+err.Error(), true)
 		}
-		m.undoStack = append(m.undoStack, rec)
+		m.undoStack = append(m.undoStack, undoEntry{kind: undoDelete, trash: rec})
 		m.refreshCaches()
 		m.clampSelections()
 		return m, m.setToast(fmt.Sprintf("Deleted %q (press u to undo)", rec.Summary), false)
@@ -525,6 +666,13 @@ func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.quickInput.Reset()
 		return m, m.quickInput.Focus()
 
+	case "e":
+		occ, ok := m.currentOccurrence()
+		if !ok {
+			return m, nil
+		}
+		return m.openEditEventForm(occ)
+
 	case "d":
 		occ, ok := m.currentOccurrence()
 		if !ok {
@@ -533,7 +681,20 @@ func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.requestDelete(occ)
 
 	case "u":
-		return m.undoLastDelete()
+		return m.undoLastAction()
+
+	case "/":
+		m.mode = modeSearch
+		m.searchInput.Reset()
+		m.refreshSearchResults()
+		return m, m.searchInput.Focus()
+
+	case "c":
+		m.mode = modeFilter
+		if m.filterIndex >= len(m.calendars()) {
+			m.filterIndex = 0
+		}
+		return m, nil
 
 	case "t":
 		m.selectDay(datefmt.DateOnly(m.now()))
@@ -608,12 +769,26 @@ func (m Model) openNewEventForm() (tea.Model, tea.Cmd) {
 	)
 	m.eventForm = form
 	m.eventFormData = data
+	m.editingEvent = nil
+	m.mode = modeForm
+	return m, form.Init()
+}
+
+func (m Model) openEditEventForm(occ ical.Occurrence) (tea.Model, tea.Cmd) {
+	if err := m.canModifyOccurrence(occ); err != nil {
+		return m, m.setToast(err.Error(), true)
+	}
+	evCopy := *occ.Event
+	form, data := newEditEventForm(evCopy, m.now(), m.formatter, m.theme, m.width)
+	m.eventForm = form
+	m.eventFormData = data
+	m.editingEvent = &evCopy
 	m.mode = modeForm
 	return m, form.Init()
 }
 
 func (m Model) requestDelete(occ ical.Occurrence) (tea.Model, tea.Cmd) {
-	if err := m.canDeleteOccurrence(occ); err != nil {
+	if err := m.canModifyOccurrence(occ); err != nil {
 		return m, m.setToast(err.Error(), true)
 	}
 	m.deleteOcc = occ
@@ -621,12 +796,12 @@ func (m Model) requestDelete(occ ical.Occurrence) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) canDeleteOccurrence(occ ical.Occurrence) error {
+func (m Model) canModifyOccurrence(occ ical.Occurrence) error {
 	if occ.Event == nil || occ.Event.FilePath == "" {
 		return errors.New("event has no local .ics file")
 	}
 	if occ.Protected {
-		return errors.New("protected external event cannot be deleted")
+		return errors.New("protected external event cannot be modified")
 	}
 	if m.store == nil {
 		return errors.New("calendar store unavailable")
@@ -641,21 +816,39 @@ func (m Model) canDeleteOccurrence(occ ical.Occurrence) error {
 	return nil
 }
 
-func (m Model) undoLastDelete() (tea.Model, tea.Cmd) {
+func (m Model) undoLastAction() (tea.Model, tea.Cmd) {
 	if len(m.undoStack) == 0 {
 		return m, m.setToast("Nothing to undo", false)
 	}
 
 	lastIdx := len(m.undoStack) - 1
-	rec := m.undoStack[lastIdx]
-	if err := m.store.RestoreEvent(rec, m.loc); err != nil {
-		return m, m.setToast("Undo failed: "+err.Error(), true)
+	entry := m.undoStack[lastIdx]
+
+	var toastMsg string
+	switch entry.kind {
+	case undoCreate:
+		if _, err := m.store.DeleteEvent(entry.created, m.trashDir); err != nil {
+			return m, m.setToast("Undo create failed: "+err.Error(), true)
+		}
+		toastMsg = fmt.Sprintf("Undid create: %q", entry.created.Summary)
+
+	case undoDelete:
+		if err := m.store.RestoreEvent(entry.trash, m.loc); err != nil {
+			return m, m.setToast("Undo delete failed: "+err.Error(), true)
+		}
+		toastMsg = fmt.Sprintf("✓ Restored %q", entry.trash.Summary)
+
+	case undoEdit:
+		if err := m.store.RestoreEditedEvent(entry.edit, m.loc); err != nil {
+			return m, m.setToast("Undo edit failed: "+err.Error(), true)
+		}
+		toastMsg = fmt.Sprintf("Undid edit: %q", entry.edit.Summary)
 	}
 
 	m.undoStack = m.undoStack[:lastIdx]
 	m.refreshCaches()
 	m.clampSelections()
-	return m, m.setToast(fmt.Sprintf("✓ Restored %q", rec.Summary), false)
+	return m, m.setToast(toastMsg, false)
 }
 
 func (m Model) triggerManualReload() (tea.Model, tea.Cmd) {
@@ -663,9 +856,7 @@ func (m Model) triggerManualReload() (tea.Model, tea.Cmd) {
 	if err != nil {
 		return m, m.setToast("Reload failed: "+err.Error(), true)
 	}
-	m.store = st
-	m.refreshCaches()
-	m.clampSelections()
+	m.applyReloadedStore(st)
 	return m, m.setToast(fmt.Sprintf("Reloaded %d events", len(st.Events)), false)
 }
 
@@ -686,7 +877,7 @@ func (m Model) triggerSync() (tea.Model, tea.Cmd) {
 func (m Model) handleSyncDone(msg syncDoneMsg) (tea.Model, tea.Cmd) {
 	m.syncing = false
 	if msg.res.Err != nil {
-		return m, m.setToast("Sync failed: "+msg.res.Err.Error(), true)
+		return m, m.setToast(msg.res.Err.Error(), true)
 	}
 
 	m.lastSynced = m.now()
@@ -694,23 +885,38 @@ func (m Model) handleSyncDone(msg syncDoneMsg) (tea.Model, tea.Cmd) {
 	if err != nil {
 		return m, m.setToast("Synced, but reload failed: "+err.Error(), true)
 	}
-	m.store = st
-	m.refreshCaches()
-	m.clampSelections()
+	m.applyReloadedStore(st)
 	return m, m.setToast(fmt.Sprintf("✓ Synced (%d events)", len(st.Events)), false)
 }
 
 func (m Model) handleWatchReload() (tea.Model, tea.Cmd) {
-	st, err := m.reloadFunc()
-	if err == nil {
-		m.store = st
-		m.refreshCaches()
-		m.clampSelections()
+	if st, err := m.reloadFunc(); err == nil {
+		m.applyReloadedStore(st)
 	}
 	if m.watchCh != nil {
 		return m, waitForWatchEvent(m.watchCh)
 	}
 	return m, nil
+}
+
+// applyReloadedStore preserves user-toggled Hidden states across reloads.
+func (m *Model) applyReloadedStore(st *store.Store) {
+	hidden := make(map[string]bool)
+	if m.store != nil {
+		for _, cal := range m.store.Calendars {
+			if cal.Hidden {
+				hidden[cal.ID] = true
+			}
+		}
+	}
+	for i := range st.Calendars {
+		if hidden[st.Calendars[i].ID] {
+			st.Calendars[i].Hidden = true
+		}
+	}
+	m.store = st
+	m.refreshCaches()
+	m.clampSelections()
 }
 
 func (m *Model) handleMonthNav(key string) {
@@ -767,6 +973,24 @@ func (m *Model) selectDay(target time.Time) {
 	m.refreshCaches()
 }
 
+func (m *Model) selectMatchingOccurrence(uid string) {
+	if uid == "" {
+		return
+	}
+	for i, occ := range m.selectedDayOccurrences() {
+		if occ.UID == uid {
+			m.selectedEvent = i
+			break
+		}
+	}
+	for i, entry := range m.agendaEntries {
+		if entry.occ.UID == uid {
+			m.agendaIndex = i
+			break
+		}
+	}
+}
+
 func (m *Model) clampSelections() {
 	dayCount := len(m.selectedDayOccurrences())
 	if dayCount == 0 {
@@ -792,7 +1016,6 @@ func (m *Model) refreshCaches() {
 		return
 	}
 
-	// 1. Month grid cache (42 days).
 	firstOfMonth := time.Date(m.selectedDay.Year(), m.selectedDay.Month(), 1, 0, 0, 0, 0, m.loc)
 	gridStart := m.formatter.StartOfWeek(firstOfMonth)
 	gridEnd := gridStart.AddDate(0, 0, 42)
@@ -805,7 +1028,6 @@ func (m *Model) refreshCaches() {
 		}
 	}
 
-	// 2. Week cache (exact 7 days of the selected week, even across month boundaries).
 	weekStart := m.formatter.StartOfWeek(m.selectedDay)
 	weekEnd := weekStart.AddDate(0, 0, 7)
 	weekOccs := m.store.OccurrencesInRange(weekStart, weekEnd, m.loc, false)
@@ -817,7 +1039,6 @@ func (m *Model) refreshCaches() {
 		}
 	}
 
-	// 3. Agenda cache (next 30 days starting at selectedDay).
 	agendaStart := datefmt.DateOnly(m.selectedDay)
 	agendaEnd := agendaStart.AddDate(0, 0, agendaDaysWindow)
 	agendaOccs := m.store.OccurrencesInRange(agendaStart, agendaEnd, m.loc, false)
@@ -921,6 +1142,10 @@ func (m Model) renderLayout() string {
 		return m.renderFormOverlay(w, h)
 	case modeConfirmDelete:
 		return m.renderConfirmDeleteOverlay(w, h)
+	case modeSearch:
+		return m.renderSearchOverlay(w, h)
+	case modeFilter:
+		return m.renderFilterOverlay(w, h)
 	}
 
 	header := m.renderHeader(w)

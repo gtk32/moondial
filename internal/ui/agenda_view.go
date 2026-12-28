@@ -108,15 +108,17 @@ func (m Model) renderAgendaRow(occ ical.Occurrence, selected bool, innerWidth in
 		summary = "(No title)"
 	}
 
-	maxSummary := max(innerWidth-21-calTagW-badgeW-2, 8)
+	maxSummary := max(innerWidth-23-calTagW-badgeW-2, 8)
 	trimmed := truncateWidth(summary, maxSummary)
 
+	prefix := "  "
 	titleStyle := m.theme.Title
 	if selected {
-		titleStyle = m.theme.ActiveRow.Bold(true)
+		prefix = m.theme.SelectionArrow.Render("▸ ")
+		titleStyle = m.theme.ActiveRow
 	}
 
-	left := timeCol + " " + bar + " " + titleStyle.Render(trimmed) + badgeStr
+	left := prefix + timeCol + " " + bar + " " + titleStyle.Render(trimmed) + badgeStr
 	gap := innerWidth - lipgloss.Width(left) - calTagW
 
 	var mainLine string

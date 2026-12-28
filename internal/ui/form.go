@@ -160,6 +160,122 @@ func newEventForm(
 	return form, data
 }
 
+func newEditEventForm(
+	ev ical.Event,
+	now time.Time,
+	f datefmt.Formatter,
+	th theme.Theme,
+	width int,
+) (*huh.Form, *eventFormData) {
+	startTime := ev.Start.Format("15:04")
+	endTime := ev.End.Format("15:04")
+	if ev.AllDay {
+		nextHour := now.Truncate(time.Hour).Add(time.Hour)
+		startTime = fmt.Sprintf("%02d:00", nextHour.Hour())
+		endTime = fmt.Sprintf("%02d:00", (nextHour.Hour()+1)%24)
+		if nextHour.Hour() == 23 {
+			endTime = "23:59"
+		}
+	}
+
+	repeatVal := ""
+	switch strings.ToUpper(strings.TrimSpace(ev.RRule)) {
+	case "FREQ=DAILY", "FREQ=WEEKLY", "FREQ=MONTHLY", "FREQ=YEARLY":
+		repeatVal = strings.ToUpper(strings.TrimSpace(ev.RRule))
+	}
+
+	data := &eventFormData{
+		Title:      ev.Summary,
+		CalendarID: ev.CalendarID,
+		Date:       f.ShortDate(ev.Start),
+		AllDay:     ev.AllDay,
+		StartTime:  startTime,
+		EndTime:    endTime,
+		Repeat:     repeatVal,
+		Location:   ev.Location,
+		Notes:      ev.Description,
+	}
+
+	basicsGroup := huh.NewGroup(
+		huh.NewInput().
+			Title("Title").
+			Value(&data.Title).
+			Validate(func(s string) error {
+				if strings.TrimSpace(s) == "" {
+					return errors.New("title is required")
+				}
+				return nil
+			}),
+		huh.NewInput().
+			Title("Date").
+			Description("Accepts "+f.PresetLabel()+", YYYY-MM-DD, +1d, or tomorrow").
+			Value(&data.Date).
+			Validate(func(s string) error {
+				_, err := ParseJumpTarget(s, now, f)
+				return err
+			}),
+		huh.NewConfirm().
+			Title("All day?").
+			Affirmative("Yes").
+			Negative("No").
+			Value(&data.AllDay),
+	).Title("Edit Event — Basics")
+
+	timeGroup := huh.NewGroup(
+		huh.NewInput().
+			Title("Start (HH:MM)").
+			Value(&data.StartTime).
+			Validate(validateHHMM),
+		huh.NewInput().
+			Title("End (HH:MM)").
+			Value(&data.EndTime).
+			Validate(func(s string) error {
+				if err := validateHHMM(s); err != nil {
+					return err
+				}
+				sh, sm, okS := parseClockHHMM(data.StartTime)
+				eh, em, okE := parseClockHHMM(s)
+				if okS && okE && (eh*60+em) <= (sh*60+sm) {
+					return errors.New("end time must be after start time")
+				}
+				return nil
+			}),
+	).Title("Edit Event — Time").WithHideFunc(func() bool {
+		return data.AllDay
+	})
+
+	detailsGroup := huh.NewGroup(
+		huh.NewSelect[string]().
+			Title("Repeat").
+			Options(
+				huh.NewOption("None", ""),
+				huh.NewOption("Daily", "FREQ=DAILY"),
+				huh.NewOption("Weekly", "FREQ=WEEKLY"),
+				huh.NewOption("Monthly", "FREQ=MONTHLY"),
+				huh.NewOption("Yearly", "FREQ=YEARLY"),
+			).
+			Value(&data.Repeat),
+		huh.NewInput().
+			Title("Location").
+			Placeholder("Optional").
+			Value(&data.Location),
+		huh.NewText().
+			Title("Notes").
+			Placeholder("Optional notes...").
+			Lines(3).
+			Value(&data.Notes),
+	).Title("Edit Event — Details")
+
+	formWidth := min(max(width-10, 44), 66)
+	form := huh.NewForm(basicsGroup, timeGroup, detailsGroup).
+		WithTheme(moonflyHuhTheme(th)).
+		WithWidth(formWidth).
+		WithShowHelp(true).
+		WithShowErrors(true)
+
+	return form, data
+}
+
 func buildEventFromForm(data *eventFormData, base time.Time, f datefmt.Formatter) (ical.Event, error) {
 	title := strings.TrimSpace(data.Title)
 	if title == "" {

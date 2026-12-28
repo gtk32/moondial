@@ -212,10 +212,12 @@ func (m Model) renderWeekAllDayCell(occ ical.Occurrence, selected bool, colWidth
 		title = "(No title)"
 	}
 
-	trimmed := truncateWidth(title, max(colWidth-2, 4))
 	if selected {
-		return m.theme.ActiveRow.Bold(true).Width(colWidth).Render(bar + " " + trimmed)
+		arrow := m.theme.SelectionArrow.Render("▸")
+		trimmed := truncateWidth(title, max(colWidth-3, 4))
+		return m.theme.ActiveRow.Width(colWidth).Render(arrow + bar + " " + trimmed)
 	}
+	trimmed := truncateWidth(title, max(colWidth-2, 4))
 	return lipgloss.NewStyle().Width(colWidth).Render(bar + " " + m.theme.Body.Render(trimmed))
 }
 
@@ -232,12 +234,16 @@ func (m Model) renderWeekTimedBlock(occ ical.Occurrence, selected bool, colWidth
 	if strings.TrimSpace(title) == "" {
 		title = "(No title)"
 	}
-	trimmed := truncateWidth(title, max(colWidth-2, 4))
 
 	timeLine := m.theme.Muted.Render(truncateWidth(timeLabel, colWidth))
-	titleLine := bar + " " + m.theme.Body.Render(trimmed)
+	var titleLine string
 	if selected {
-		titleLine = m.theme.ActiveRow.Bold(true).Width(colWidth).Render(bar + " " + trimmed)
+		arrow := m.theme.SelectionArrow.Render("▸")
+		trimmed := truncateWidth(title, max(colWidth-3, 4))
+		titleLine = m.theme.ActiveRow.Width(colWidth).Render(arrow + bar + " " + trimmed)
+	} else {
+		trimmed := truncateWidth(title, max(colWidth-2, 4))
+		titleLine = bar + " " + m.theme.Body.Render(trimmed)
 	}
 	return []string{timeLine, titleLine, ""}
 }

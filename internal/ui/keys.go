@@ -6,7 +6,7 @@ type helpEntry struct {
 }
 
 var helpEntries = []helpEntry{
-	{key: "h j k l / arrows", desc: "Navigate days (month/week) or events (day/agenda)"},
+	{key: "h j k l / ←↓↑→", desc: "Navigate days (month/week) or events (day/agenda)"},
 	{key: "H / L  or  [ / ]", desc: "Previous / next month (month view) or week (week/agenda)"},
 	{key: "1 / 2 / 3", desc: "Switch view: Month+Day / Week / Agenda"},
 	{key: "t", desc: "Jump to today"},
@@ -15,8 +15,11 @@ var helpEntries = []helpEntry{
 	{key: "Enter", desc: "Open selected event details"},
 	{key: "a", desc: "New event (full form)"},
 	{key: "A", desc: "Quick-add event (inline: 14:00-15:00 Dentist @Personal)"},
+	{key: "e", desc: "Edit selected local event"},
 	{key: "d", desc: "Delete selected local event (confirmation + trash)"},
-	{key: "u", desc: "Undo last deletion (current session)"},
+	{key: "u", desc: "Undo last create, edit, or delete (Vim-style)"},
+	{key: "/", desc: "Live search across title, location, and notes"},
+	{key: "c", desc: "Toggle calendar visibility filter"},
 	{key: "F", desc: "Cycle date format preset (iso / eu / nl / uk / us)"},
 	{key: "r", desc: "Reload calendars from disk"},
 	{key: "S", desc: "Run configured sync command (e.g. vdirsyncer sync)"},
@@ -25,13 +28,14 @@ var helpEntries = []helpEntry{
 }
 
 var footerHints = []helpEntry{
-	{key: "hjkl", desc: "nav"},
+	{key: "hjkl/←↓↑→", desc: "nav"},
 	{key: "1/2/3", desc: "view"},
-	{key: "Enter", desc: "details"},
 	{key: "a/A", desc: "new"},
+	{key: "e", desc: "edit"},
 	{key: "d", desc: "del"},
-	{key: "g", desc: "goto"},
-	{key: "F", desc: "fmt"},
+	{key: "/", desc: "search"},
+	{key: "c", desc: "cal"},
+	{key: "F", desc: "date fmt"},
 	{key: "S", desc: "sync"},
 	{key: "?", desc: "help"},
 	{key: "q", desc: "quit"},
