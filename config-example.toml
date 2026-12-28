@@ -1,0 +1,107 @@
+# Moondial example configuration file.
+# Copy to ~/.config/moondial/config.toml (or $XDG_CONFIG_HOME/moondial/config.toml).
+# All settings below are optional; moondial works out of the box with sensible defaults.
+
+# Regional date format preset: "iso", "eu", "nl", "uk", or "us".
+# Press F inside moondial to cycle presets live during a session.
+# Default: "iso"
+date_format = "nl"
+
+# Clock display format: "24h" or "12h".
+# Leave empty ("") to inherit the active date_format preset default.
+# Default: "" (24h for iso/eu/nl/uk, 12h for us)
+time_format = "24h"
+
+# First day of the calendar week: "monday" or "sunday".
+# Leave empty ("") to inherit the active date_format preset default.
+# Default: "" (monday for iso/eu/nl/uk, sunday for us)
+week_start = "monday"
+
+# Show ISO-8601 week numbers in the header, Overview month grid, and Week view.
+# Default: true
+iso_weeks = true
+
+# Initial view opened on startup: "overview" (or "month"), "week", or "list" (or "agenda").
+# Default: "month" (Overview split-view)
+default_view = "overview"
+
+# Root directory scanned automatically for vdirsyncer calendar subdirectories.
+# Default: "$XDG_DATA_HOME/calendars" (usually "~/.local/share/calendars")
+calendars_dir = "~/.local/share/calendars"
+
+# Calendar ID preselected when creating new events with a or Quick-Add (A).
+# Default: "" (falls back to the first writable calendar)
+default_calendar = "personal"
+
+[theme]
+# Color theme preset: "moonfly-neon" (gradient header + neon accents) or "moonfly-classic".
+# Default: "moonfly-neon"
+preset = "moonfly-neon"
+
+# Keep modal backgrounds uncolored so terminal/compositor opacity shines through.
+# Set to false for a solid dark (#101116) fill behind modals.
+# Default: true
+transparent_bg = true
+
+# Render the top MOONDIAL title with a character-by-character truecolor gradient.
+# Automatically disabled when preset = "moonfly-classic".
+# Default: true
+gradient_header = true
+
+# Optional primary accent color override in #rrggbb hex format (focus borders, Today badge).
+# Default: "" ("#ff5189" for moonfly-neon, "#80a0ff" for moonfly-classic)
+accent = "#ff5189"
+
+# Optional secondary accent color override in #rrggbb hex format (tabs, hints, modals).
+# Default: "" ("#ae81ff" for moonfly-neon, "#74b2ff" for moonfly-classic)
+secondary = "#ae81ff"
+
+[sync]
+# External sync command executed directly (without a shell) when pressing S.
+# Default: ["vdirsyncer", "sync"]
+command = ["vdirsyncer", "sync"]
+
+# Watch local calendar directories via fsnotify and reload automatically on disk changes.
+# Default: true
+auto_reload = true
+
+# Pause the TUI when pressing S so sync commands can prompt interactively on the terminal.
+# Keep false for non-interactive background sync (e.g. secret-tool or pass in vdirsyncer).
+# Default: false
+interactive = false
+
+# Explicit calendar blocks are optional: subdirectories under calendars_dir are
+# auto-discovered, and blocks below override display order, name, icon, color, or read_only.
+[[calendars]]
+# Unique calendar identifier (no path separators or ".."). Required per [[calendars]] block.
+id = "personal"
+# Display name shown in the legend and event tags.
+# Default: vdir "displayname" file, or falls back to id
+name = "Personal"
+# Optional Nerd Font glyph or emoji prefix shown next to the calendar name.
+# Default: ""
+icon = "󰋜"
+# Local vdir directory containing *.ics files for this calendar. Required per block.
+path = "~/.local/share/calendars/personal"
+# Calendar accent color in #rrggbb hex format.
+# Default: vdir "color" file, or auto-assigned from the Moonfly Neon palette
+color = "#ff5189"
+# Prevent creating, editing, or deleting events in this calendar from moondial.
+# Default: false
+read_only = false
+
+[[calendars]]
+id = "work"
+name = "Work"
+icon = "󰃖"
+path = "~/.local/share/calendars/work"
+color = "#79dac8"
+read_only = false
+
+[[calendars]]
+id = "holidays"
+name = "Holidays"
+icon = "󰃰"
+path = "~/.local/share/calendars/holidays"
+color = "#e3c78a"
+read_only = true

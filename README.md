@@ -43,7 +43,7 @@ moondial --config /path/to/config.toml
 
 ## Configuration (`~/.config/moondial/config.toml`)
 
-`moondial` works out of the box if your `vdirsyncer` calendars live under `~/.local/share/calendars/`. To customize presets, theme, icons, colors, or read-only holiday calendars, create `~/.config/moondial/config.toml`:
+`moondial` works out of the box if your `vdirsyncer` calendars live under `~/.local/share/calendars/`. To customize presets, theme, icons, colors, or read-only holiday calendars, copy [config-example.toml](config-example.toml) to `~/.config/moondial/config.toml` or create one from scratch:
 
 ```toml
 date_format = "nl"              # "iso" | "eu" | "nl" | "uk" | "us"

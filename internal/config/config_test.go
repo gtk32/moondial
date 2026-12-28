@@ -206,3 +206,14 @@ func TestValidateSafeID(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadExampleConfigFileIsValid(t *testing.T) {
+	examplePath := filepath.Join("..", "..", "config-example.toml")
+	cfg, err := Load(examplePath)
+	if err != nil {
+		t.Fatalf("Load(%q) failed: %v", examplePath, err)
+	}
+	if cfg.DateFormat != "nl" || cfg.DefaultView != "overview" || len(cfg.Calendars) != 3 {
+		t.Errorf("unexpected parsed example config: %+v", cfg)
+	}
+}
