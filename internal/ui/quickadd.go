@@ -46,7 +46,7 @@ func ParseQuickAdd(
 
 	first := strings.ToLower(tokens[0])
 	if first == "allday" || first == "all-day" {
-		summary := strings.TrimSpace(strings.Join(tokens[1:], " "))
+		summary := ExpandEmojiShortcodes(strings.TrimSpace(strings.Join(tokens[1:], " ")))
 		if summary == "" {
 			return QuickAddResult{}, errors.New("event title must not be empty")
 		}
@@ -65,7 +65,7 @@ func ParseQuickAdd(
 		if timeErr != nil {
 			return QuickAddResult{}, timeErr
 		}
-		summary := strings.TrimSpace(strings.Join(tokens[1:], " "))
+		summary := ExpandEmojiShortcodes(strings.TrimSpace(strings.Join(tokens[1:], " ")))
 		if summary == "" {
 			return QuickAddResult{}, errors.New("event title must not be empty")
 		}
@@ -83,7 +83,7 @@ func ParseQuickAdd(
 	return QuickAddResult{
 		Calendar: cal,
 		Event: ical.Event{
-			Summary: strings.Join(tokens, " "),
+			Summary: ExpandEmojiShortcodes(strings.Join(tokens, " ")),
 			Start:   day,
 			End:     day.AddDate(0, 0, 1),
 			AllDay:  true,

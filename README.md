@@ -13,7 +13,7 @@ A fast, keyboard-driven terminal calendar written in **Go** with the **Charm v2*
   - **Agenda view (`3`):** 30-day chronological upcoming schedule grouped by date headers.
 - **Two-way `vdirsyncer` workflow:**
   - Reads local `.ics` vdir directories (with auto-discovery + `displayname`/`color` metadata), handles all-day/multi-day events, IANA & Windows timezones, DST, `RRULE`, `EXDATE`, and `RECURRENCE-ID` overrides.
-  - Creates (`a` full `huh/v2` form or `A` inline quick-add) and edits (`e`) events via strict RFC 5545 atomic `0600` writes.
+  - Creates (`a` full `huh/v2` form with searchable emoji picker & keyword suggestions, or `A` inline quick-add with `:shortcode:` support) and edits (`e`) events via strict RFC 5545 atomic `0600` writes.
   - Protects `read_only` calendars and external invites (`ATTENDEE`/`ORGANIZER`) from accidental edits/deletes.
   - Safe delete (`d`) moves files into local trash (`$XDG_DATA_HOME/moondial/trash/`) with Vim-style session undo (`u`) for create, edit, and delete.
   - Live auto-reload via `fsnotify` and async sync trigger (`S`) with spinner.

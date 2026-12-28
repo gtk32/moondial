@@ -36,19 +36,20 @@ func (m Model) renderQuickAddBar(width int) string {
 	preview := ""
 	raw := strings.TrimSpace(m.quickInput.Value())
 	if raw != "" {
-		var cals = m.calendars()
+		cals := m.calendars()
 		if res, err := ParseQuickAdd(raw, m.selectedDay, m.cfg.DefaultCalendar, cals); err == nil {
 			when := "All day"
 			if !res.Event.AllDay {
 				when = m.formatter.TimeRange(res.Event.Start, res.Event.End)
 			}
 			tag := m.theme.CalendarColorStyle(res.Calendar.Color).Render("[" + res.Calendar.Name + "]")
-			preview = "  " + m.theme.PromptPreview.Render("→ "+when+" · ") + tag
+			titlePreview := truncateWidth(res.Event.Summary, 24)
+			preview = "  " + m.theme.PromptPreview.Render("→ "+when+" · "+titlePreview+" ") + tag
 		} else {
 			preview = "  " + m.theme.ToastError.Render("✗ "+err.Error())
 		}
 	} else {
-		preview = "  " + m.theme.Muted.Render("(14:00-15:00 Dentist @Personal · allday Holiday)")
+		preview = "  " + m.theme.Muted.Render("(14:00-15:00 :coffee: Catch-up @Personal)")
 	}
 
 	line := label + inputView + preview

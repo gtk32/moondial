@@ -17,6 +17,7 @@ import (
 
 type eventFormData struct {
 	Title      string
+	Emoji      string
 	CalendarID string
 	Date       string
 	AllDay     bool
@@ -130,6 +131,13 @@ func newEventForm(
 
 	detailsGroup := huh.NewGroup(
 		huh.NewSelect[string]().
+			Title("Emoji (press / to search)").
+			Height(6).
+			OptionsFunc(func() []huh.Option[string] {
+				return BuildEmojiSelectOptions(data.Title)
+			}, &data.Title).
+			Value(&data.Emoji),
+		huh.NewSelect[string]().
 			Title("Repeat").
 			Options(
 				huh.NewOption("None", ""),
@@ -184,8 +192,11 @@ func newEditEventForm(
 		repeatVal = strings.ToUpper(strings.TrimSpace(ev.RRule))
 	}
 
+	existingEmoji, cleanTitle := StripLeadingEmoji(ev.Summary)
+
 	data := &eventFormData{
-		Title:      ev.Summary,
+		Title:      cleanTitle,
+		Emoji:      existingEmoji,
 		CalendarID: ev.CalendarID,
 		Date:       f.ShortDate(ev.Start),
 		AllDay:     ev.AllDay,
@@ -246,6 +257,13 @@ func newEditEventForm(
 
 	detailsGroup := huh.NewGroup(
 		huh.NewSelect[string]().
+			Title("Emoji (press / to search)").
+			Height(6).
+			OptionsFunc(func() []huh.Option[string] {
+				return BuildEmojiSelectOptions(data.Title)
+			}, &data.Title).
+			Value(&data.Emoji),
+		huh.NewSelect[string]().
 			Title("Repeat").
 			Options(
 				huh.NewOption("None", ""),
@@ -281,6 +299,7 @@ func buildEventFromForm(data *eventFormData, base time.Time, f datefmt.Formatter
 	if title == "" {
 		return ical.Event{}, errors.New("title is required")
 	}
+	title = ApplyEmoji(data.Emoji, title)
 
 	day, err := ParseJumpTarget(data.Date, base, f)
 	if err != nil {

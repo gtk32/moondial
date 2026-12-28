@@ -129,14 +129,16 @@ Built with **`charm.land/huh/v2`** in the Moonfly Neon theme:
 3. **Date** (prefilled with selected date; supports ISO, active preset, or relative shortcuts like `+1d`, `tomorrow`)
 4. **All day?** (`Yes` / `No` — hides start/end time when `Yes`)
 5. **Start & End** (smart default: next full hour + 1 hour duration)
-6. **Repeat** (`None`, `Daily`, `Weekly`, `Monthly`, `Yearly`)
-7. **Location** (optional)
-8. **Notes** (optional, multiline)
+6. **Emoji** (optional searchable select via `/` with smart English keyword suggestions, `None` default)
+7. **Repeat** (`None`, `Daily`, `Weekly`, `Monthly`, `Yearly`)
+8. **Location** (optional)
+9. **Notes** (optional, multiline)
 
 ### 4.5 Quick-Add Bar (`A`)
 A single uncluttered inline prompt at the bottom of the screen for fast capture on the selected day (no modal clutter):
 - Examples:
   - `14:00-15:00 Dentist @Personal`
+  - `14:00 :coffee: Catch-up with Alex @Personal` (optional `:shortcode:` expands to emoji)
   - `09:30 Coffee with Alex` (defaults to 1-hour duration & default calendar)
   - `allday Birthday Mom @Personal`
 - Shows a live subtle preview of parsed time + target calendar before pressing `Enter` to save, or `Esc` to cancel.
