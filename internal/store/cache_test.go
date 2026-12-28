@@ -64,6 +64,16 @@ func TestRunSyncMissingExecutableGivesPolishedError(t *testing.T) {
 	if !strings.Contains(res.Err.Error(), "not installed or configured") {
 		t.Errorf("unexpected error message: %v", res.Err)
 	}
+
+	if _, err := BuildSyncCommand([]string{"moondial-nonexistent-sync-tool-xyz"}); err == nil {
+		t.Error("BuildSyncCommand(missing) expected error, got nil")
+	}
+	if cmd, err := BuildSyncCommand([]string{"echo", "ok"}); err != nil || cmd == nil {
+		t.Errorf("BuildSyncCommand(echo) = (%v, %v), want valid cmd", cmd, err)
+	}
+	if !looksLikePromptFailure("Error: could not open /dev/tty: No such device or address") {
+		t.Error("looksLikePromptFailure should detect /dev/tty error")
+	}
 }
 
 func TestLoadWithCacheBuildsAndReusesIndex(t *testing.T) {

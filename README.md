@@ -63,6 +63,7 @@ secondary = "#ae81ff"
 [sync]
 command = ["vdirsyncer", "sync"]
 auto_reload = true
+interactive = false             # set true if vdirsyncer prompts for a password on TTY
 
 [[calendars]]
 id = "personal"

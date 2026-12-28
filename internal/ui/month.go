@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/gtk32/moondial/internal/datefmt"
+	"github.com/gtk32/moondial/internal/store"
 )
 
 const maxDotsPerDay = 3
@@ -52,10 +53,15 @@ func (m Model) renderMonthPane(width, height int) string {
 		lines = append(lines, numLine, dotLine)
 	}
 
-	// Calendar legend at the bottom of the month pane if space permits.
-	legend := m.renderCalendarLegend(innerWidth)
-	if legend != "" && len(lines)+2 <= innerHeight {
-		lines = append(lines, "", legend)
+	// Calendar legend at the bottom of the month pane, wrapping across lines
+	// so 3+ calendars (e.g. Personal, Work, Holidays) stay visible.
+	availLegendLines := innerHeight - len(lines) - 1
+	if availLegendLines > 0 {
+		legendLines := m.renderCalendarLegend(innerWidth, availLegendLines)
+		if len(legendLines) > 0 {
+			lines = append(lines, "")
+			lines = append(lines, legendLines...)
+		}
 	}
 
 	content := strings.Join(lines, "\n")
@@ -138,32 +144,62 @@ func (m Model) renderDayDots(day time.Time) string {
 	return b.String()
 }
 
-func (m Model) renderCalendarLegend(maxWidth int) string {
+func (m Model) renderCalendarLegend(maxWidth, maxLines int) []string {
 	if m.store == nil || len(m.store.Calendars) == 0 {
-		return m.theme.Muted.Render("No calendars found")
+		return []string{m.theme.Muted.Render("No calendars found")}
+	}
+	if maxLines <= 0 {
+		return nil
 	}
 
-	var items []string
-	used := 0
-	for _, cal := range m.store.Calendars {
-		dot := m.theme.CalendarColorStyle(cal.Color).Render("●")
-		name := cal.Name
-		if cal.Icon != "" {
-			name = cal.Icon + " " + name
-		}
-		if cal.Hidden {
-			name = m.theme.Muted.Render("○ " + cal.Name)
-		} else {
-			name = dot + " " + m.theme.Body.Render(name)
-		}
+	var (
+		rows        []string
+		currentRow  []string
+		currentUsed int
+	)
 
-		itemWidth := lipgloss.Width(name)
-		if used > 0 && used+2+itemWidth > maxWidth {
-			break
+	flush := func() {
+		if len(currentRow) > 0 {
+			rows = append(rows, strings.Join(currentRow, "  "))
+			currentRow = nil
+			currentUsed = 0
 		}
-		items = append(items, name)
-		used += itemWidth + 2
 	}
 
-	return strings.Join(items, "  ")
+	for i, cal := range m.store.Calendars {
+		item := m.formatLegendItem(cal)
+		itemW := lipgloss.Width(item)
+
+		if len(currentRow) > 0 && currentUsed+2+itemW > maxWidth {
+			if len(rows)+1 >= maxLines {
+				remaining := len(m.store.Calendars) - i
+				more := m.theme.Muted.Render(fmt.Sprintf("+%d", remaining))
+				if currentUsed+2+lipgloss.Width(more) <= maxWidth {
+					currentRow = append(currentRow, more)
+				}
+				break
+			}
+			flush()
+		}
+
+		if len(currentRow) > 0 {
+			currentUsed += 2
+		}
+		currentRow = append(currentRow, item)
+		currentUsed += itemW
+	}
+	flush()
+	return rows
+}
+
+func (m Model) formatLegendItem(cal store.Calendar) string {
+	dot := m.theme.CalendarColorStyle(cal.Color).Render("●")
+	name := cal.Name
+	if cal.Icon != "" {
+		name = cal.Icon + " " + name
+	}
+	if cal.Hidden {
+		return m.theme.Muted.Render("○ " + cal.Name)
+	}
+	return dot + " " + m.theme.Body.Render(name)
 }

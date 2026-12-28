@@ -119,6 +119,22 @@ func TestViewAndInitialRender(t *testing.T) {
 	}
 }
 
+func TestMonthLegendWrapsMultipleCalendars(t *testing.T) {
+	m := newTestModel(t)
+	m.store.Calendars = append(m.store.Calendars,
+		store.Calendar{ID: "holidays", Name: "Holidays", Icon: "󰃰", Color: "#e3c78a", ReadOnly: true},
+		store.Calendar{ID: "projects", Name: "Projects", Icon: "󰏗", Color: "#ae81ff"},
+	)
+	m, _ = updateModel(t, m, tea.WindowSizeMsg{Width: 110, Height: 34})
+
+	out := stripANSI(m.View().Content)
+	for _, want := range []string{"Personal", "Work", "Holidays", "Projects"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("wrapped month legend missing %q", want)
+		}
+	}
+}
+
 func TestNavigationAndPresetCycling(t *testing.T) {
 	m := newTestModel(t)
 

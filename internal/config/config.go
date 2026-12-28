@@ -42,8 +42,9 @@ type ThemeConfig struct {
 
 // SyncConfig controls external vdirsyncer invocation and auto-reload.
 type SyncConfig struct {
-	Command    []string `toml:"command"`
-	AutoReload bool     `toml:"auto_reload"`
+	Command     []string `toml:"command"`
+	AutoReload  bool     `toml:"auto_reload"`
+	Interactive bool     `toml:"interactive"`
 }
 
 // CalendarConfig configures or overrides a single local vdir calendar.
