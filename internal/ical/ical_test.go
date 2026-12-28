@@ -17,7 +17,7 @@ func mustLoadLocation(t *testing.T, name string) *time.Location {
 }
 
 func TestParseBasicAndProtected(t *testing.T) {
-	ics := strings.Join([]string{
+	basicICS := strings.Join([]string{
 		"BEGIN:VCALENDAR",
 		"VERSION:2.0",
 		"PRODID:-//moondial//test//EN",
@@ -29,6 +29,13 @@ func TestParseBasicAndProtected(t *testing.T) {
 		"LOCATION:Room A\\; Floor 2",
 		"DESCRIPTION:Line 1\\nLine 2",
 		"END:VEVENT",
+		"END:VCALENDAR",
+		"",
+	}, "\r\n")
+
+	externalICS := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
 		"BEGIN:VEVENT",
 		"UID:ev-external",
 		"DTSTART:20261223T140000Z",
@@ -41,15 +48,15 @@ func TestParseBasicAndProtected(t *testing.T) {
 		"",
 	}, "\r\n")
 
-	events, err := Parse(strings.NewReader(ics), time.UTC)
+	basicEvents, err := Parse(strings.NewReader(basicICS), time.UTC)
 	if err != nil {
-		t.Fatalf("Parse() error: %v", err)
+		t.Fatalf("Parse(basic) error: %v", err)
 	}
-	if len(events) != 2 {
-		t.Fatalf("len(events) = %d, want 2", len(events))
+	if len(basicEvents) != 1 {
+		t.Fatalf("len(basicEvents) = %d, want 1", len(basicEvents))
 	}
 
-	ev0 := events[0]
+	ev0 := basicEvents[0]
 	if ev0.UID != "ev-basic" || ev0.Summary != "Standup, Sprint & Coffee ☕" {
 		t.Errorf("unexpected ev0: %+v", ev0)
 	}
@@ -60,7 +67,15 @@ func TestParseBasicAndProtected(t *testing.T) {
 		t.Errorf("ev0.Protected = true, want false")
 	}
 
-	ev1 := events[1]
+	extEvents, err := Parse(strings.NewReader(externalICS), time.UTC)
+	if err != nil {
+		t.Fatalf("Parse(external) error: %v", err)
+	}
+	if len(extEvents) != 1 {
+		t.Fatalf("len(extEvents) = %d, want 1", len(extEvents))
+	}
+
+	ev1 := extEvents[0]
 	if !ev1.Protected || !ev1.HasAttendee || !ev1.HasOrganizer {
 		t.Errorf("expected ev1 to be protected external event: %+v", ev1)
 	}

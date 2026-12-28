@@ -27,7 +27,18 @@ func (m Model) renderDayPane(width, height int) string {
 		if isToday {
 			lines = append(lines, m.renderNowLine(now, innerWidth), "")
 		}
-		lines = append(lines, m.theme.Muted.Render("No events scheduled for this day."))
+		if len(m.calendars()) == 0 {
+			lines = append(lines,
+				m.theme.Title.Render("No calendars found yet."),
+				"",
+				m.theme.Body.Render("Sync calendars with vdirsyncer into:"),
+				m.theme.PromptPreview.Render("  "+truncateWidth(m.cfg.CalendarsDir, max(innerWidth-2, 16))),
+				"",
+				m.theme.Muted.Render("Then press r to reload (or ? for help)."),
+			)
+		} else {
+			lines = append(lines, m.theme.Muted.Render("No events scheduled for this day."))
+		}
 		return m.wrapDayPane(strings.Join(lines, "\n"), width, height)
 	}
 

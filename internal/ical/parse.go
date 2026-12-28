@@ -44,6 +44,11 @@ func Parse(r io.Reader, loc *time.Location) ([]Event, error) {
 	}
 
 	markSeriesOverridesProtected(events)
+	if len(events) > 1 {
+		for i := range events {
+			events[i].Protected = true
+		}
+	}
 	return events, nil
 }
 
@@ -64,9 +69,9 @@ func parseVEvent(comp *goical.Component, loc *time.Location) (Event, error) {
 	}
 
 	uid := propText(comp, goical.PropUID)
-	summary := propText(comp, goical.PropSummary)
-	description := propText(comp, goical.PropDescription)
-	location := propText(comp, goical.PropLocation)
+	summary := SanitizeText(propText(comp, goical.PropSummary), false)
+	description := SanitizeText(propText(comp, goical.PropDescription), true)
+	location := SanitizeText(propText(comp, goical.PropLocation), false)
 	status := strings.ToUpper(strings.TrimSpace(propText(comp, goical.PropStatus)))
 
 	rruleRaw := ""
@@ -82,7 +87,14 @@ func parseVEvent(comp *goical.Component, loc *time.Location) (Event, error) {
 
 	hasAttendee := len(comp.Props.Values(goical.PropAttendee)) > 0
 	hasOrganizer := comp.Props.Get(goical.PropOrganizer) != nil
-	protected := hasAttendee || hasOrganizer || recurrenceID != nil
+	hasSubComponents := len(comp.Children) > 0
+	hasComplexRRule := rruleRaw != "" && !isSimpleEditableRRule(rruleRaw)
+	protected := hasAttendee ||
+		hasOrganizer ||
+		recurrenceID != nil ||
+		hasSubComponents ||
+		len(exDates) > 0 ||
+		hasComplexRRule
 
 	return Event{
 		UID:          uid,
@@ -237,5 +249,14 @@ func markSeriesOverridesProtected(events []Event) {
 		if _, ok := overrideUIDs[events[i].UID]; ok {
 			events[i].Protected = true
 		}
+	}
+}
+
+func isSimpleEditableRRule(raw string) bool {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "FREQ=DAILY", "FREQ=WEEKLY", "FREQ=MONTHLY", "FREQ=YEARLY":
+		return true
+	default:
+		return false
 	}
 }

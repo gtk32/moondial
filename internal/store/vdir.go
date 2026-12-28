@@ -347,7 +347,7 @@ func readVdirMeta(dirPath, filename string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(data))
+	return ical.SanitizeText(strings.TrimSpace(string(data)), false)
 }
 
 func sanitizeMetaColor(raw string) string {
