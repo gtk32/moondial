@@ -13,3 +13,6 @@ coverage.html
 .DS_Store
 *.swp
 *~
+
+# Local QA / audit prompts (keep out of repo)
+docs/QA_SECURITY_AUDIT_PROMPT.md
