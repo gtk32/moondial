@@ -866,13 +866,18 @@ func (m Model) triggerSync() (tea.Model, tea.Cmd) {
 	}
 
 	if m.cfg.Sync.Interactive {
-		cmd, err := store.BuildSyncCommand(m.cfg.Sync.Command)
+		rawCmd, err := store.BuildSyncCommand(m.cfg.Sync.Command)
 		if err != nil {
 			return m, m.setToast(err.Error(), true)
 		}
+		wrapped := newInteractiveSyncCmd(rawCmd)
 		m.syncing = true
-		return m, tea.ExecProcess(cmd, func(execErr error) tea.Msg {
-			return syncDoneMsg{res: store.SyncResult{Err: execErr}}
+		return m, tea.Exec(wrapped, func(execErr error) tea.Msg {
+			return syncDoneMsg{
+				res: store.SyncResult{
+					Err: store.ClassifySyncError(execErr, wrapped.CapturedStderr(), true),
+				},
+			}
 		})
 	}
 

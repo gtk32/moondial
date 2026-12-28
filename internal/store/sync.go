@@ -14,7 +14,7 @@ type SyncResult struct {
 }
 
 // BuildSyncCommand validates cmd and returns a direct (non-shell) *exec.Cmd
-// suitable for interactive execution via Bubble Tea's tea.ExecProcess.
+// suitable for interactive execution via Bubble Tea's tea.Exec.
 func BuildSyncCommand(cmd []string) (*exec.Cmd, error) {
 	if len(cmd) == 0 || strings.TrimSpace(cmd[0]) == "" {
 		return nil, ErrEmptySyncCommand
@@ -54,22 +54,31 @@ func RunSync(ctx context.Context, cmd []string) SyncResult {
 	lastLine := lastNonEmptyLine(rawOut)
 
 	if err != nil {
-		if looksLikePromptFailure(rawOut) {
-			return SyncResult{
-				Summary: lastLine,
-				Err:     fmt.Errorf("sync needs interactive input — set interactive = true under [sync] or use non-interactive password.fetch (e.g. secret-tool/pass)"),
-			}
+		return SyncResult{
+			Summary: lastLine,
+			Err:     ClassifySyncError(err, rawOut, false),
 		}
-		if lastLine != "" {
-			return SyncResult{
-				Summary: lastLine,
-				Err:     fmt.Errorf("%w: %s", err, lastLine),
-			}
-		}
-		return SyncResult{Err: err}
 	}
 
 	return SyncResult{Summary: lastLine}
+}
+
+// ClassifySyncError turns raw exit errors and captured stderr/output from
+// vdirsyncer into a clear, actionable user-facing error message.
+func ClassifySyncError(err error, output string, interactive bool) error {
+	if err == nil {
+		return nil
+	}
+	if !interactive && looksLikePromptFailure(output) {
+		return fmt.Errorf("sync needs interactive input — set interactive = true under [sync] or use non-interactive password.fetch (e.g. secret-tool/pass)")
+	}
+	if looksLikeAuthFailure(output) {
+		return fmt.Errorf("sync failed: authentication failed (wrong username or password)")
+	}
+	if lastLine := lastNonEmptyLine(output); lastLine != "" {
+		return fmt.Errorf("sync failed: %s", lastLine)
+	}
+	return fmt.Errorf("sync failed: %w", err)
 }
 
 func looksLikePromptFailure(output string) bool {
@@ -81,6 +90,23 @@ func looksLikePromptFailure(output string) bool {
 		"no such device or address",
 		"can not control echo",
 		"password:",
+	}
+	for _, needle := range indicators {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func looksLikeAuthFailure(output string) bool {
+	lower := strings.ToLower(output)
+	indicators := []string{
+		"401",
+		"unauthorized",
+		"authentication failed",
+		"invalid credentials",
+		"incorrect password",
 	}
 	for _, needle := range indicators {
 		if strings.Contains(lower, needle) {

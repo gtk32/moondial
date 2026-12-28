@@ -19,6 +19,7 @@ type QuickAddResult struct {
 
 // ParseQuickAdd parses a concise single-line event specification on selectedDay:
 //   - "14:00-15:30 Dentist @Personal"
+//   - "14:00 - 15:30 :coffee: Catch-up @Personal"
 //   - "09:30 Coffee with Alex" (defaults to 1 hour & default calendar)
 //   - "allday Birthday Mom @Personal"
 //   - "Project Milestone" (all-day event on selectedDay)
@@ -61,11 +62,11 @@ func ParseQuickAdd(
 		}, nil
 	}
 
-	if start, end, ok, timeErr := parseQuickAddTimeToken(tokens[0], day); ok {
+	if start, end, titleTokens, ok, timeErr := consumeQuickAddTime(tokens, day); ok {
 		if timeErr != nil {
 			return QuickAddResult{}, timeErr
 		}
-		summary := ExpandEmojiShortcodes(strings.TrimSpace(strings.Join(tokens[1:], " ")))
+		summary := ExpandEmojiShortcodes(strings.TrimSpace(strings.Join(titleTokens, " ")))
 		if summary == "" {
 			return QuickAddResult{}, errors.New("event title must not be empty")
 		}
@@ -147,28 +148,77 @@ func resolveDefaultWritableCalendar(defaultCalID string, calendars []store.Calen
 	return store.Calendar{}, false
 }
 
-func parseQuickAddTimeToken(tok string, day time.Time) (time.Time, time.Time, bool, error) {
-	norm := strings.ReplaceAll(tok, "–", "-")
-	if startStr, endStr, hasRange := strings.Cut(norm, "-"); hasRange {
-		sh, sm, okS := parseClockHHMM(startStr)
-		eh, em, okE := parseClockHHMM(endStr)
-		if !okS || !okE {
-			return time.Time{}, time.Time{}, false, nil
-		}
-		start := time.Date(day.Year(), day.Month(), day.Day(), sh, sm, 0, 0, day.Location())
-		end := time.Date(day.Year(), day.Month(), day.Day(), eh, em, 0, 0, day.Location())
-		if !end.After(start) {
-			return time.Time{}, time.Time{}, true, errors.New("end time must be after start time")
-		}
-		return start, end, true, nil
+// consumeQuickAddTime recognizes leading time specifications in 1, 2, or 3 tokens:
+//   - "12:00-13:00" / "12:00–13:00"
+//   - "12:00 - 13:00" / "12:00 – 13:00" / "12:00 to 13:00"
+//   - "12:00- 13:00" / "12:00 -13:00"
+//   - "12:00" (defaults to 1 hour duration)
+func consumeQuickAddTime(tokens []string, day time.Time) (time.Time, time.Time, []string, bool, error) {
+	first := strings.ReplaceAll(tokens[0], "–", "-")
+
+	// Form 1: compact "12:00-13:00"
+	if startStr, endStr, hasRange := strings.Cut(first, "-"); hasRange && endStr != "" {
+		return makeClockRange(startStr, endStr, day, tokens[1:])
 	}
 
-	h, m, ok := parseClockHHMM(norm)
-	if !ok {
-		return time.Time{}, time.Time{}, false, nil
+	// Form 2: trailing dash "12:00- 13:00"
+	if strings.HasSuffix(first, "-") && len(tokens) >= 2 {
+		startStr := strings.TrimSuffix(first, "-")
+		if start, end, rest, ok, err := makeClockRange(startStr, tokens[1], day, tokens[2:]); ok {
+			return start, end, rest, true, err
+		}
 	}
-	start := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, day.Location())
-	return start, start.Add(time.Hour), true, nil
+
+	// Parse leading "12:00"
+	sh, sm, okS := parseClockHHMM(first)
+	if !okS {
+		return time.Time{}, time.Time{}, tokens, false, nil
+	}
+
+	// Form 3: spaced separator "12:00 - 13:00" / "12:00 – 13:00" / "12:00 to 13:00"
+	if len(tokens) >= 3 && isRangeSeparator(tokens[1]) {
+		if start, end, rest, ok, err := makeClockRange(first, tokens[2], day, tokens[3:]); ok {
+			return start, end, rest, true, err
+		}
+	}
+
+	// Form 4: leading dash on end token "12:00 -13:00"
+	if len(tokens) >= 2 {
+		second := strings.ReplaceAll(tokens[1], "–", "-")
+		if strings.HasPrefix(second, "-") {
+			endStr := strings.TrimPrefix(second, "-")
+			if start, end, rest, ok, err := makeClockRange(first, endStr, day, tokens[2:]); ok {
+				return start, end, rest, true, err
+			}
+		}
+	}
+
+	// Form 5: single start time "12:00" (1-hour default duration)
+	start := time.Date(day.Year(), day.Month(), day.Day(), sh, sm, 0, 0, day.Location())
+	return start, start.Add(time.Hour), tokens[1:], true, nil
+}
+
+func makeClockRange(startStr, endStr string, day time.Time, rest []string) (time.Time, time.Time, []string, bool, error) {
+	sh, sm, okS := parseClockHHMM(startStr)
+	eh, em, okE := parseClockHHMM(endStr)
+	if !okS || !okE {
+		return time.Time{}, time.Time{}, nil, false, nil
+	}
+	start := time.Date(day.Year(), day.Month(), day.Day(), sh, sm, 0, 0, day.Location())
+	end := time.Date(day.Year(), day.Month(), day.Day(), eh, em, 0, 0, day.Location())
+	if !end.After(start) {
+		return time.Time{}, time.Time{}, rest, true, errors.New("end time must be after start time")
+	}
+	return start, end, rest, true, nil
+}
+
+func isRangeSeparator(tok string) bool {
+	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "-", "–", "to":
+		return true
+	default:
+		return false
+	}
 }
 
 func parseClockHHMM(s string) (int, int, bool) {

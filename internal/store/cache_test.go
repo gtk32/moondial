@@ -74,6 +74,16 @@ func TestRunSyncMissingExecutableGivesPolishedError(t *testing.T) {
 	if !looksLikePromptFailure("Error: could not open /dev/tty: No such device or address") {
 		t.Error("looksLikePromptFailure should detect /dev/tty error")
 	}
+
+	authErr := ClassifySyncError(os.ErrPermission, "error: 401 Client Error: Unauthorized for url", true)
+	if !strings.Contains(authErr.Error(), "authentication failed") {
+		t.Errorf("ClassifySyncError(401) = %v, want authentication failed", authErr)
+	}
+
+	discoverErr := ClassifySyncError(os.ErrPermission, "critical: Detected change in config file, please run `vdirsyncer discover migadu_calendar`.", true)
+	if !strings.Contains(discoverErr.Error(), "Detected change in config file") {
+		t.Errorf("ClassifySyncError(discover) = %v, want real vdirsyncer line", discoverErr)
+	}
 }
 
 func TestLoadWithCacheBuildsAndReusesIndex(t *testing.T) {
