@@ -116,6 +116,7 @@ func (m Model) renderFooter(width int) string {
 		compact := []string{
 			m.theme.HintKey.Render("hjkl/←↓↑→") + " " + m.theme.HintDesc.Render("nav"),
 			m.theme.HintKey.Render("1/2/3") + " " + m.theme.HintDesc.Render("view"),
+			m.theme.HintKey.Render("z") + " " + m.theme.HintDesc.Render("zoom"),
 			m.theme.HintKey.Render("a/e/d") + " " + m.theme.HintDesc.Render("event"),
 			m.theme.HintKey.Render("/") + " " + m.theme.HintDesc.Render("search"),
 			m.theme.HintKey.Render("F") + " " + m.theme.HintDesc.Render("date fmt"),

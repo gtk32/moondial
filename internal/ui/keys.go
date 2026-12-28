@@ -31,6 +31,7 @@ var helpEntries = []helpEntry{
 var footerHints = []helpEntry{
 	{key: "hjkl/←↓↑→", desc: "nav"},
 	{key: "1/2/3", desc: "view"},
+	{key: "z", desc: "zoom"},
 	{key: "a/A", desc: "new"},
 	{key: "e", desc: "edit"},
 	{key: "d", desc: "del"},
