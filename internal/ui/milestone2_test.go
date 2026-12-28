@@ -1,0 +1,209 @@
+package ui
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gtk32/moondial/internal/config"
+	"github.com/gtk32/moondial/internal/datefmt"
+	"github.com/gtk32/moondial/internal/ical"
+	"github.com/gtk32/moondial/internal/store"
+)
+
+func newDiskBackedTestModel(t *testing.T) (Model, string, string) {
+	t.Helper()
+	fixedNow := time.Date(2026, time.December, 23, 16, 43, 0, 0, time.UTC)
+	calDir := t.TempDir()
+	trashDir := t.TempDir()
+
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatalf("config.Default: %v", err)
+	}
+	cfg.DateFormat = string(datefmt.PresetNL)
+	cfg.DefaultCalendar = "personal"
+
+	st := &store.Store{
+		Calendars: []store.Calendar{
+			{ID: "personal", Name: "Personal", Path: calDir, Color: "#ff5189"},
+			{ID: "holidays", Name: "Holidays", Path: t.TempDir(), Color: "#e3c78a", ReadOnly: true},
+		},
+	}
+
+	m, err := NewModel(cfg, st, Options{
+		Now:      func() time.Time { return fixedNow },
+		Loc:      time.UTC,
+		TrashDir: trashDir,
+		Reload: func() (*store.Store, error) {
+			return st, nil
+		},
+		SyncFunc: func(_ context.Context) store.SyncResult {
+			return store.SyncResult{Summary: "synced"}
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewModel: %v", err)
+	}
+	return m, calDir, trashDir
+}
+
+func TestQuickAddDetailDeleteAndUndoFlow(t *testing.T) {
+	m, calDir, _ := newDiskBackedTestModel(t)
+
+	// 1. Quick-add an event via 'A'.
+	m, _ = updateModel(t, m, keyPress("A"))
+	if m.mode != modeQuickAdd {
+		t.Fatalf("mode = %v, want modeQuickAdd", m.mode)
+	}
+	for _, ch := range "14:00-15:00 Dentist @Personal" {
+		m, _ = updateModel(t, m, keyPress(string(ch)))
+	}
+	m, _ = updateModel(t, m, keyPress("enter"))
+
+	if m.mode != modeNormal {
+		t.Fatalf("mode after quickadd = %v, want modeNormal", m.mode)
+	}
+	if !strings.Contains(m.toast, "Created in [Personal]") {
+		t.Fatalf("unexpected toast: %q", m.toast)
+	}
+	occs := m.selectedDayOccurrences()
+	if len(occs) != 1 || occs[0].Summary != "Dentist" {
+		t.Fatalf("expected 1 Dentist occurrence, got %+v", occs)
+	}
+
+	// Verify .ics file was written in calDir.
+	entries, err := os.ReadDir(calDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected 1 .ics file in calDir, got %d (err=%v)", len(entries), err)
+	}
+
+	// 2. Open event detail overlay via Enter and close with Esc.
+	m, _ = updateModel(t, m, keyPress("enter"))
+	if m.mode != modeDetail {
+		t.Fatalf("mode = %v, want modeDetail", m.mode)
+	}
+	if !strings.Contains(m.View().Content, "Dentist") {
+		t.Error("detail overlay missing event summary")
+	}
+	m, _ = updateModel(t, m, keyPress("esc"))
+	if m.mode != modeNormal {
+		t.Fatalf("mode after esc = %v, want modeNormal", m.mode)
+	}
+
+	// 3. Delete with confirmation ('d' -> 'y') moves file to trash.
+	m, _ = updateModel(t, m, keyPress("d"))
+	if m.mode != modeConfirmDelete {
+		t.Fatalf("mode = %v, want modeConfirmDelete", m.mode)
+	}
+	if !strings.Contains(m.View().Content, "Delete Event?") {
+		t.Error("delete confirmation overlay missing prompt")
+	}
+	m, _ = updateModel(t, m, keyPress("y"))
+	if m.mode != modeNormal {
+		t.Fatalf("mode after delete = %v, want modeNormal", m.mode)
+	}
+	if len(m.selectedDayOccurrences()) != 0 {
+		t.Fatalf("expected 0 occurrences after delete")
+	}
+
+	// 4. Undo ('u') restores the deleted event cleanly.
+	m, _ = updateModel(t, m, keyPress("u"))
+	if len(m.selectedDayOccurrences()) != 1 || m.selectedDayOccurrences()[0].Summary != "Dentist" {
+		t.Fatalf("expected Dentist restored after undo, got %+v", m.selectedDayOccurrences())
+	}
+	if !strings.Contains(m.toast, "Restored") {
+		t.Errorf("expected Restored toast, got %q", m.toast)
+	}
+}
+
+func TestProtectedEventBlocksDeleteAndSyncFlow(t *testing.T) {
+	m, _, _ := newDiskBackedTestModel(t)
+
+	// Add a protected external event to the store directly.
+	m.store.Events = append(m.store.Events, ical.Event{
+		UID:        "ext-1",
+		CalendarID: "personal",
+		FilePath:   "/tmp/fake.ics",
+		Summary:    "External Invite",
+		Start:      time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC),
+		End:        time.Date(2026, 12, 23, 11, 0, 0, 0, time.UTC),
+		Protected:  true,
+	})
+	m.refreshCaches()
+
+	// Attempting to delete must stay in modeNormal and show an error toast.
+	m, _ = updateModel(t, m, keyPress("d"))
+	if m.mode != modeNormal || !m.toastErr {
+		t.Fatalf("expected protected delete to be blocked (mode=%v toastErr=%v toast=%q)", m.mode, m.toastErr, m.toast)
+	}
+
+	// Open huh/v2 form ('a') and cancel with Esc.
+	m, _ = updateModel(t, m, keyPress("a"))
+	if m.mode != modeForm || m.eventForm == nil {
+		t.Fatalf("expected modeForm after 'a'")
+	}
+	if m.View().Content == "" {
+		t.Error("form overlay rendered empty content")
+	}
+	m, _ = updateModel(t, m, keyPress("esc"))
+	if m.mode != modeNormal || m.eventForm != nil {
+		t.Fatalf("expected Esc to cancel form cleanly")
+	}
+
+	// Trigger async sync ('S') and deliver syncDoneMsg (success & error).
+	m, _ = updateModel(t, m, keyPress("S"))
+	if !m.syncing {
+		t.Fatal("expected syncing=true after 'S'")
+	}
+	m, _ = updateModel(t, m, syncDoneMsg{res: store.SyncResult{Summary: "ok"}})
+	if m.syncing || m.lastSynced.IsZero() {
+		t.Fatalf("expected sync completion to clear syncing and set lastSynced")
+	}
+
+	m, _ = updateModel(t, m, syncDoneMsg{res: store.SyncResult{Err: errors.New("network down")}})
+	if !m.toastErr || !strings.Contains(m.toast, "network down") {
+		t.Errorf("expected error toast on sync failure, got %q", m.toast)
+	}
+}
+
+func TestBuildEventFromForm(t *testing.T) {
+	base := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	f, err := datefmt.New(datefmt.PresetNL, "", "", true)
+	if err != nil {
+		t.Fatalf("datefmt.New: %v", err)
+	}
+
+	ev, err := buildEventFromForm(&eventFormData{
+		Title:     "Team Lunch 🍜",
+		Date:      "+1d",
+		AllDay:    false,
+		StartTime: "12:00",
+		EndTime:   "13:30",
+		Repeat:    "FREQ=WEEKLY",
+		Location:  "Bistro",
+		Notes:     "Bring appetite",
+	}, base, f)
+	if err != nil {
+		t.Fatalf("buildEventFromForm unexpected error: %v", err)
+	}
+	if ev.Start.Day() != 24 || ev.Start.Hour() != 12 || ev.End.Hour() != 13 || ev.RRule != "FREQ=WEEKLY" {
+		t.Errorf("unexpected form event: %+v", ev)
+	}
+
+	// All-day event ignores StartTime/EndTime cleanly.
+	allDayEv, err := buildEventFromForm(&eventFormData{
+		Title:  "Offsite",
+		Date:   "25-12-2026",
+		AllDay: true,
+	}, base, f)
+	if err != nil {
+		t.Fatalf("buildEventFromForm(allday) error: %v", err)
+	}
+	if !allDayEv.AllDay || allDayEv.Start.Day() != 25 || allDayEv.End.Day() != 26 {
+		t.Errorf("unexpected all-day event: %+v", allDayEv)
+	}
+}
