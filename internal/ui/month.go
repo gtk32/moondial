@@ -8,12 +8,20 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/gtk32/moondial/internal/datefmt"
+	"github.com/gtk32/moondial/internal/ical"
 	"github.com/gtk32/moondial/internal/store"
 )
 
-const maxDotsPerDay = 3
+const (
+	maxDotsPerDay     = 3
+	expandedMonthMinW = 75
+)
 
 func (m Model) renderMonthPane(width, height int) string {
+	if m.zoomed && m.focus == paneMonth && width >= expandedMonthMinW {
+		return m.renderExpandedMonthPane(width, height)
+	}
+
 	innerWidth := max(width-4, 24)
 	innerHeight := max(height-2, 10)
 
@@ -202,4 +210,167 @@ func (m Model) formatLegendItem(cal store.Calendar) string {
 		return m.theme.Muted.Render("○ " + cal.Name)
 	}
 	return dot + " " + m.theme.Body.Render(name)
+}
+
+func (m Model) renderExpandedMonthPane(width, height int) string {
+	innerWidth := max(width-4, 60)
+	innerHeight := max(height-2, 14)
+
+	wkColW := 0
+	if m.formatter.ISOWeeks {
+		wkColW = 3
+	}
+	colWidth := max((innerWidth-wkColW-6)/7, 8)
+	gridWidth := wkColW + colWidth*7 + 6
+
+	today := datefmt.DateOnly(m.now())
+	firstOfMonth := time.Date(m.selectedDay.Year(), m.selectedDay.Month(), 1, 0, 0, 0, 0, m.loc)
+	gridStart := m.formatter.StartOfWeek(firstOfMonth)
+
+	numWeeks := 5
+	if gridStart.AddDate(0, 0, 35).Month() == m.selectedDay.Month() {
+		numWeeks = 6
+	}
+
+	// Title row + zoom hint.
+	titleLeft := m.theme.Title.Render(m.formatter.MonthYear(m.selectedDay))
+	zoomHint := m.theme.Muted.Render("[z / Esc] split view")
+	titleGap := max(gridWidth-lipgloss.Width(titleLeft)-lipgloss.Width(zoomHint), 2)
+	titleLine := titleLeft + strings.Repeat(" ", titleGap) + zoomHint
+
+	// Weekday header row.
+	headers := m.formatter.WeekdayHeaders()
+	var hdrParts []string
+	if m.formatter.ISOWeeks {
+		hdrParts = append(hdrParts, m.theme.Muted.Width(wkColW).Render("Wk"))
+	}
+	for i, d := range headers {
+		if i > 0 {
+			hdrParts = append(hdrParts, m.theme.Muted.Render("│"))
+		}
+		hdrParts = append(hdrParts, m.theme.Muted.Width(colWidth).Align(lipgloss.Center).Render(d))
+	}
+	headerLine := strings.Join(hdrParts, "")
+	topRule := m.renderExpandedHorizontalRule(wkColW, colWidth)
+
+	// Budget vertical lines per week cell (leave space for title, header, dividers, and legend).
+	fixedLines := 4 + (numWeeks - 1) + 2
+	cellHeight := max((innerHeight-fixedLines)/numWeeks, 2)
+
+	rows := []string{titleLine, "", headerLine, topRule}
+	vSep := m.renderColumnSeparator(cellHeight)
+
+	for week := range numWeeks {
+		if week > 0 {
+			rows = append(rows, topRule)
+		}
+		weekStart := gridStart.AddDate(0, 0, week*7)
+		rows = append(rows, m.renderExpandedWeekRow(weekStart, today, wkColW, colWidth, cellHeight, vSep))
+	}
+
+	usedLines := 4 + numWeeks*cellHeight + (numWeeks - 1)
+	if availLegend := innerHeight - usedLines - 1; availLegend > 0 {
+		legendLines := m.renderCalendarLegend(innerWidth, availLegend)
+		if len(legendLines) > 0 {
+			rows = append(rows, "")
+			rows = append(rows, legendLines...)
+		}
+	}
+
+	content := strings.Join(rows, "\n")
+	return m.theme.PaneActive.Width(width).Height(height).Render(content)
+}
+
+func (m Model) renderExpandedWeekRow(
+	weekStart time.Time,
+	today time.Time,
+	wkColW int,
+	colWidth int,
+	cellHeight int,
+	vSep string,
+) string {
+	parts := make([]string, 0, 14)
+
+	if wkColW > 0 {
+		wkLines := make([]string, cellHeight)
+		wkLines[0] = m.theme.Muted.Width(wkColW).Render(fmt.Sprintf("%02d", datefmt.ISOWeekNumber(weekStart)))
+		for i := 1; i < cellHeight; i++ {
+			wkLines[i] = strings.Repeat(" ", wkColW)
+		}
+		parts = append(parts, strings.Join(wkLines, "\n"))
+	}
+
+	for col := range 7 {
+		if col > 0 {
+			parts = append(parts, vSep)
+		}
+		day := weekStart.AddDate(0, 0, col)
+		parts = append(parts, m.renderExpandedDayCell(day, today, colWidth, cellHeight))
+	}
+
+	return lipgloss.JoinHorizontal(lipgloss.Top, parts...)
+}
+
+func (m Model) renderExpandedDayCell(day, today time.Time, colWidth, cellHeight int) string {
+	lines := make([]string, 0, cellHeight)
+	lines = append(lines, m.renderDayCell(day, today))
+
+	occs := m.monthCache[dayKey(day)]
+	maxEvents := max(cellHeight-1, 0)
+
+	if maxEvents > 0 && len(occs) > 0 {
+		showCount := len(occs)
+		hasOverflow := false
+		if len(occs) > maxEvents {
+			hasOverflow = true
+			showCount = maxEvents - 1
+		}
+
+		for i := range showCount {
+			lines = append(lines, m.renderExpandedCellEvent(occs[i], colWidth))
+		}
+		if hasOverflow {
+			remaining := len(occs) - showCount
+			more := fmt.Sprintf("+%d more", remaining)
+			lines = append(lines, m.theme.Muted.Render(truncateWidth(more, colWidth)))
+		}
+	}
+
+	for len(lines) < cellHeight {
+		lines = append(lines, "")
+	}
+	return lipgloss.NewStyle().Width(colWidth).Render(strings.Join(lines, "\n"))
+}
+
+func (m Model) renderExpandedCellEvent(occ ical.Occurrence, colWidth int) string {
+	color := m.calendarColor(occ.CalendarID)
+	bar := m.theme.CalendarColorStyle(color).Render("▎")
+
+	title := strings.TrimSpace(occ.Summary)
+	if title == "" {
+		title = "(No title)"
+	}
+
+	prefix := ""
+	if !occ.AllDay && colWidth >= 16 {
+		prefix = m.formatter.Time(occ.Start) + " "
+	}
+
+	text := truncateWidth(prefix+title, max(colWidth-2, 4))
+	return bar + " " + m.theme.Body.Render(text)
+}
+
+func (m Model) renderExpandedHorizontalRule(wkColW, colWidth int) string {
+	var b strings.Builder
+	if wkColW > 0 {
+		b.WriteString(strings.Repeat("─", wkColW))
+	}
+	seg := strings.Repeat("─", colWidth)
+	for i := range 7 {
+		if i > 0 {
+			b.WriteString("┼")
+		}
+		b.WriteString(seg)
+	}
+	return m.theme.Muted.Render(b.String())
 }

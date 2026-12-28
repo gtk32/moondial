@@ -296,14 +296,33 @@ func TestCtrlSQuickSaveAndOverviewZoom(t *testing.T) {
 	}
 	m, _ = updateModel(t, m, keyPress("esc"))
 
-	// Overview tabs & zoom ('z' toggles zoomed pane, 'esc' unzooms).
-	if !strings.Contains(stripANSI(m.View().Content), "Overview") || !strings.Contains(stripANSI(m.View().Content), "List") {
-		t.Error("header missing Overview / List tabs")
+	// Overview tabs with [1] [2] [3] indicators & zoom ('z' toggles zoomed pane, 'esc' unzooms).
+	headerView := stripANSI(m.View().Content)
+	for _, want := range []string{"Overview [1]", "Week [2]", "List [3]"} {
+		if !strings.Contains(headerView, want) {
+			t.Errorf("header missing %q", want)
+		}
 	}
-	m, _ = updateModel(t, m, keyPress("tab")) // focus day pane
+
+	// Zooming while focused on Month pane renders fullscreen expanded month grid with event titles.
 	m, _ = updateModel(t, m, keyPress("z"))
 	if !m.zoomed {
-		t.Fatal("expected zoomed=true after 'z'")
+		t.Fatal("expected zoomed=true after 'z' on month pane")
+	}
+	expandedMonth := stripANSI(m.View().Content)
+	if !strings.Contains(expandedMonth, "Dentist") || !strings.Contains(expandedMonth, "split view") {
+		t.Error("zoomed month pane should render expanded grid with event titles and exit zoom hint")
+	}
+	m, _ = updateModel(t, m, keyPress("esc"))
+	if m.zoomed {
+		t.Fatal("expected zoomed=false after 'esc'")
+	}
+
+	// Zooming while focused on Day pane works as well.
+	m, _ = updateModel(t, m, keyPress("tab"))
+	m, _ = updateModel(t, m, keyPress("z"))
+	if !m.zoomed {
+		t.Fatal("expected zoomed=true after 'z' on day pane")
 	}
 	m, _ = updateModel(t, m, keyPress("esc"))
 	if m.zoomed {
