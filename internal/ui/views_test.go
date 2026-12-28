@@ -132,9 +132,9 @@ func TestAgendaViewGroupingAndNavigation(t *testing.T) {
 	}
 
 	out := m.View().Content
-	for _, want := range []string{"Upcoming Agenda", "Today — Wed, 23 Dec 2026", "Fri, 25 Dec 2026", "Christmas Dinner", "Q1 Kickoff"} {
+	for _, want := range []string{"Event List", "Today — Wed, 23 Dec 2026", "Fri, 25 Dec 2026", "Christmas Dinner", "Q1 Kickoff"} {
 		if !strings.Contains(out, want) {
-			t.Errorf("agenda view missing %q", want)
+			t.Errorf("list view missing %q", want)
 		}
 	}
 
@@ -257,5 +257,56 @@ func TestDayPaneUpcomingFillTodayFutureAndPast(t *testing.T) {
 	pastView := stripANSI(m.View().Content)
 	if !strings.Contains(pastView, "Past Event") || strings.Contains(pastView, "Upcoming") {
 		t.Error("past day view should only show past day's events without Upcoming section")
+	}
+}
+
+func TestCtrlSQuickSaveAndOverviewZoom(t *testing.T) {
+	m, _, _ := newDiskBackedTestModel(t)
+	m, _ = updateModel(t, m, tea.WindowSizeMsg{Width: 110, Height: 34})
+
+	// Create an event, open Edit ('e'), modify time + reminder, press Ctrl+S immediately.
+	m, _ = updateModel(t, m, keyPress("A"))
+	for _, ch := range "14:00-15:00 Dentist" {
+		m, _ = updateModel(t, m, keyPress(string(ch)))
+	}
+	m, _ = updateModel(t, m, keyPress("enter"))
+
+	m, _ = updateModel(t, m, keyPress("e"))
+	if m.mode != modeForm || m.eventFormData == nil {
+		t.Fatalf("expected modeForm after 'e'")
+	}
+	m.eventFormData.StartTime = "16:30"
+	m.eventFormData.EndTime = "17:30"
+	m.eventFormData.Reminder = "-PT15M"
+
+	ctrlS := tea.KeyPressMsg(tea.Key{Code: 's', Mod: tea.ModCtrl})
+	m, _ = updateModel(t, m, ctrlS)
+	if m.mode != modeNormal {
+		t.Fatalf("mode after Ctrl+S = %v, want modeNormal (toast=%q)", m.mode, m.toast)
+	}
+	occs := m.selectedDayOccurrences()
+	if len(occs) != 1 || occs[0].Start.Hour() != 16 || occs[0].Reminder != "-PT15M" {
+		t.Fatalf("expected updated event with reminder after Ctrl+S, got %+v", occs)
+	}
+
+	// Detail modal shows the reminder label.
+	m, _ = updateModel(t, m, keyPress("enter"))
+	if !strings.Contains(stripANSI(m.View().Content), "15 min before") {
+		t.Error("detail overlay missing reminder label")
+	}
+	m, _ = updateModel(t, m, keyPress("esc"))
+
+	// Overview tabs & zoom ('z' toggles zoomed pane, 'esc' unzooms).
+	if !strings.Contains(stripANSI(m.View().Content), "Overview") || !strings.Contains(stripANSI(m.View().Content), "List") {
+		t.Error("header missing Overview / List tabs")
+	}
+	m, _ = updateModel(t, m, keyPress("tab")) // focus day pane
+	m, _ = updateModel(t, m, keyPress("z"))
+	if !m.zoomed {
+		t.Fatal("expected zoomed=true after 'z'")
+	}
+	m, _ = updateModel(t, m, keyPress("esc"))
+	if m.zoomed {
+		t.Fatal("expected zoomed=false after 'esc'")
 	}
 }

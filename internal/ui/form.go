@@ -24,8 +24,25 @@ type eventFormData struct {
 	StartTime  string
 	EndTime    string
 	Repeat     string
+	Reminder   string
 	Location   string
 	Notes      string
+}
+
+func reminderSelectField(value *string) huh.Field {
+	return huh.NewSelect[string]().
+		Title("Reminder").
+		Height(5).
+		Options(
+			huh.NewOption("None", ""),
+			huh.NewOption("At start", "PT0S"),
+			huh.NewOption("10 min before", "-PT10M"),
+			huh.NewOption("15 min before", "-PT15M"),
+			huh.NewOption("30 min before", "-PT30M"),
+			huh.NewOption("1 hour before", "-PT1H"),
+			huh.NewOption("1 day before", "-P1D"),
+		).
+		Value(value)
 }
 
 func newEventForm(
@@ -147,6 +164,7 @@ func newEventForm(
 				huh.NewOption("Yearly", "FREQ=YEARLY"),
 			).
 			Value(&data.Repeat),
+		reminderSelectField(&data.Reminder),
 		huh.NewInput().
 			Title("Location").
 			Placeholder("Optional").
@@ -192,6 +210,14 @@ func newEditEventForm(
 		repeatVal = strings.ToUpper(strings.TrimSpace(ev.RRule))
 	}
 
+	reminderVal := ""
+	switch strings.ToUpper(strings.TrimSpace(ev.Reminder)) {
+	case "PT0S", "-PT0S", "PT0M", "-PT0M":
+		reminderVal = "PT0S"
+	case "-PT10M", "-PT15M", "-PT30M", "-PT1H", "-P1D":
+		reminderVal = strings.ToUpper(strings.TrimSpace(ev.Reminder))
+	}
+
 	existingEmoji, cleanTitle := StripLeadingEmoji(ev.Summary)
 
 	data := &eventFormData{
@@ -203,6 +229,7 @@ func newEditEventForm(
 		StartTime:  startTime,
 		EndTime:    endTime,
 		Repeat:     repeatVal,
+		Reminder:   reminderVal,
 		Location:   ev.Location,
 		Notes:      ev.Description,
 	}
@@ -273,6 +300,7 @@ func newEditEventForm(
 				huh.NewOption("Yearly", "FREQ=YEARLY"),
 			).
 			Value(&data.Repeat),
+		reminderSelectField(&data.Reminder),
 		huh.NewInput().
 			Title("Location").
 			Placeholder("Optional").
@@ -312,6 +340,7 @@ func buildEventFromForm(data *eventFormData, base time.Time, f datefmt.Formatter
 		Description: strings.TrimSpace(data.Notes),
 		AllDay:      data.AllDay,
 		RRule:       strings.TrimSpace(data.Repeat),
+		Reminder:    strings.TrimSpace(data.Reminder),
 	}
 
 	if data.AllDay {

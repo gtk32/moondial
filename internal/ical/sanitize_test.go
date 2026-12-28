@@ -66,13 +66,25 @@ func TestComplexEventsMarkedProtected(t *testing.T) {
 			wantProtected: false,
 		},
 		{
-			name: "VALARM child marks event protected",
+			name: "simple DISPLAY VALARM remains editable and preserves reminder",
 			ics: strings.Join([]string{
 				"BEGIN:VCALENDAR", "VERSION:2.0",
-				"BEGIN:VEVENT", "UID:alarm-1",
+				"BEGIN:VEVENT", "UID:alarm-simple",
 				"DTSTART:20261223T090000Z", "DTEND:20261223T100000Z",
-				"SUMMARY:With Reminder",
+				"SUMMARY:With Simple Reminder",
 				"BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT15M", "DESCRIPTION:Remind", "END:VALARM",
+				"END:VEVENT", "END:VCALENDAR", "",
+			}, "\r\n"),
+			wantProtected: false,
+		},
+		{
+			name: "complex repeating VALARM marks event protected",
+			ics: strings.Join([]string{
+				"BEGIN:VCALENDAR", "VERSION:2.0",
+				"BEGIN:VEVENT", "UID:alarm-complex",
+				"DTSTART:20261223T090000Z", "DTEND:20261223T100000Z",
+				"SUMMARY:With Repeating Reminder",
+				"BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT15M", "REPEAT:3", "DURATION:PT5M", "DESCRIPTION:Remind", "END:VALARM",
 				"END:VEVENT", "END:VCALENDAR", "",
 			}, "\r\n"),
 			wantProtected: true,

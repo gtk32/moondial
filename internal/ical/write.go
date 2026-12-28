@@ -60,6 +60,15 @@ func FormatICS(ev Event, now time.Time) ([]byte, error) {
 	if rule := strings.TrimSpace(ev.RRule); rule != "" {
 		lines = append(lines, "RRULE:"+rule)
 	}
+	if rem := strings.TrimSpace(ev.Reminder); rem != "" {
+		lines = append(lines,
+			"BEGIN:VALARM",
+			"ACTION:DISPLAY",
+			"TRIGGER:"+rem,
+			"DESCRIPTION:Reminder",
+			"END:VALARM",
+		)
+	}
 
 	lines = append(lines, "END:VEVENT", "END:VCALENDAR")
 
@@ -90,6 +99,14 @@ func validateWritableEvent(ev Event) error {
 		}
 		if _, err := rrule.StrToROption(rule); err != nil {
 			return fmt.Errorf("invalid RRULE %q: %w", rule, err)
+		}
+	}
+	if rem := strings.TrimSpace(ev.Reminder); rem != "" {
+		if containsControlChar(rem) {
+			return errors.New("reminder trigger must not contain control characters")
+		}
+		if _, ok := ParseReminderDuration(rem); !ok {
+			return fmt.Errorf("invalid reminder trigger %q", rem)
 		}
 	}
 	return nil

@@ -242,6 +242,7 @@ func buildOccurrence(ev *Event, start, end time.Time, recurring bool) Occurrence
 		End:         end,
 		AllDay:      ev.AllDay,
 		Recurring:   recurring,
+		Reminder:    ev.Reminder,
 		Protected:   ev.Protected,
 	}
 }

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/gtk32/moondial/internal/config"
+	"github.com/gtk32/moondial/internal/notify"
 	"github.com/gtk32/moondial/internal/store"
 	"github.com/gtk32/moondial/internal/ui"
 )
@@ -27,6 +29,7 @@ func main() {
 func run() error {
 	configPath := flag.String("config", "", "path to config.toml (default: $XDG_CONFIG_HOME/moondial/config.toml)")
 	showVersion := flag.Bool("version", false, "print version and exit")
+	runNotify := flag.Bool("notify", false, "check due VALARM reminders once, send via notify-send, and exit")
 	flag.Parse()
 
 	if *showVersion {
@@ -43,6 +46,17 @@ func run() error {
 	st, err := store.LoadWithCache(cfg, time.Local, cacheDir)
 	if err != nil {
 		return fmt.Errorf("load calendars: %w", err)
+	}
+
+	if *runNotify {
+		formatter, fErr := cfg.Formatter()
+		if fErr != nil {
+			return fErr
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, nErr := notify.Run(ctx, st, formatter, cacheDir, time.Now().In(time.Local), nil)
+		return nErr
 	}
 
 	opts := ui.Options{

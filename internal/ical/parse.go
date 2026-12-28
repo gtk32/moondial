@@ -87,12 +87,12 @@ func parseVEvent(comp *goical.Component, loc *time.Location) (Event, error) {
 
 	hasAttendee := len(comp.Props.Values(goical.PropAttendee)) > 0
 	hasOrganizer := comp.Props.Get(goical.PropOrganizer) != nil
-	hasSubComponents := len(comp.Children) > 0
+	reminder, hasComplexChildren := extractAlarms(comp.Children)
 	hasComplexRRule := rruleRaw != "" && !isSimpleEditableRRule(rruleRaw)
 	protected := hasAttendee ||
 		hasOrganizer ||
 		recurrenceID != nil ||
-		hasSubComponents ||
+		hasComplexChildren ||
 		len(exDates) > 0 ||
 		hasComplexRRule
 
@@ -105,6 +105,7 @@ func parseVEvent(comp *goical.Component, loc *time.Location) (Event, error) {
 		End:          end,
 		AllDay:       allDay,
 		RRule:        rruleRaw,
+		Reminder:     reminder,
 		ExDates:      exDates,
 		RecurrenceID: recurrenceID,
 		Status:       status,

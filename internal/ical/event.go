@@ -19,6 +19,7 @@ type Event struct {
 	End          time.Time
 	AllDay       bool
 	RRule        string
+	Reminder     string
 	ExDates      []time.Time
 	RecurrenceID *time.Time
 	Status       string
@@ -39,6 +40,7 @@ type Occurrence struct {
 	End         time.Time
 	AllDay      bool
 	Recurring   bool
+	Reminder    string
 	Protected   bool
 	Overlaps    bool
 	DayIndex    int

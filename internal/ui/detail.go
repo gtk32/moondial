@@ -78,6 +78,9 @@ func (m Model) renderDetailOverlay(width, height int) string {
 		repeatText := ical.DescribeRRule(occ.Event.RRule)
 		rows = append(rows, m.theme.HintKey.Render("Repeat: ")+m.theme.Body.Render(repeatText))
 	}
+	if remLabel := ical.FormatReminderLabel(occ.Reminder); remLabel != "" {
+		rows = append(rows, m.theme.HintKey.Render("Remind: ")+m.theme.Body.Render("󰂚 "+remLabel))
+	}
 
 	if loc := strings.TrimSpace(occ.Location); loc != "" {
 		rows = append(rows, m.theme.HintKey.Render("Where: ")+m.theme.Body.Render(truncateWidth(loc, innerWidth-8)))
@@ -154,8 +157,14 @@ func (m Model) renderFormOverlay(width, height int) string {
 		heading = "󰏫 Edit Event"
 	}
 	title := m.theme.RenderBrand(heading)
-	hint := m.theme.Muted.Render("Tab / Shift+Tab fields · Enter next/save · Esc cancel")
-	body := strings.Join([]string{title, "", m.eventForm.View(), "", hint}, "\n")
-	box := m.theme.ModalBox.Render(body)
+	hint := m.theme.Muted.Render("Tab / Shift+Tab fields · Ctrl+S save · Enter next · Esc cancel")
+
+	parts := []string{title, "", m.eventForm.View()}
+	if m.toast != "" && m.toastErr {
+		parts = append(parts, "", m.theme.ToastError.Render("✗ "+m.toast))
+	}
+	parts = append(parts, "", hint)
+
+	box := m.theme.ModalBox.Render(strings.Join(parts, "\n"))
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 }

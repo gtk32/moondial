@@ -52,9 +52,9 @@ func (m Model) renderViewTabs() string {
 		mode  viewMode
 		label string
 	}{
-		{mode: viewMonth, label: "Month"},
+		{mode: viewMonth, label: "Overview"},
 		{mode: viewWeek, label: "Week"},
-		{mode: viewAgenda, label: "Agenda"},
+		{mode: viewAgenda, label: "List"},
 	}
 
 	parts := make([]string, len(tabs))

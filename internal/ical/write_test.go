@@ -25,6 +25,7 @@ func TestFormatICSRoundTrip(t *testing.T) {
 				Start:       time.Date(2026, 12, 23, 14, 0, 0, 0, amsterdam),
 				End:         time.Date(2026, 12, 23, 15, 30, 0, 0, amsterdam),
 				RRule:       "FREQ=WEEKLY",
+				Reminder:    "-PT15M",
 			},
 		},
 		{
@@ -92,6 +93,9 @@ func TestFormatICSRoundTrip(t *testing.T) {
 			}
 			if got.RRule != tc.ev.RRule {
 				t.Errorf("RRule = %q, want %q", got.RRule, tc.ev.RRule)
+			}
+			if got.Reminder != tc.ev.Reminder {
+				t.Errorf("Reminder = %q, want %q", got.Reminder, tc.ev.Reminder)
 			}
 			if !got.Start.Equal(tc.ev.Start) || !got.End.Equal(tc.ev.End) {
 				t.Errorf("bounds = [%v, %v], want [%v, %v]", got.Start, got.End, tc.ev.Start, tc.ev.End)

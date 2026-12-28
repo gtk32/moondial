@@ -25,9 +25,9 @@ func (m Model) renderAgendaView(width, height int) string {
 	now := m.now()
 	bannerSub := truncateWidth(
 		fmt.Sprintf("  ·  Next %d days from %s", agendaDaysWindow, m.formatter.LongDate(m.selectedDay)),
-		max(innerWidth-16, 10),
+		max(innerWidth-12, 10),
 	)
-	banner := m.theme.Title.Render("Upcoming Agenda") + m.theme.Muted.Render(bannerSub)
+	banner := m.theme.Title.Render("Event List") + m.theme.Muted.Render(bannerSub)
 
 	headerLines := []string{banner, ""}
 

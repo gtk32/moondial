@@ -197,9 +197,9 @@ func (c Config) Validate() error {
 	}
 
 	switch strings.ToLower(strings.TrimSpace(c.DefaultView)) {
-	case "month", "week", "agenda":
+	case "overview", "month", "week", "list", "agenda":
 	default:
-		return fmt.Errorf("invalid default_view %q (expected month, week, or agenda)", c.DefaultView)
+		return fmt.Errorf("invalid default_view %q (expected overview, week, or list)", c.DefaultView)
 	}
 
 	if err := c.Theme.validate(); err != nil {

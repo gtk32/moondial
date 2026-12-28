@@ -114,6 +114,7 @@ type Model struct {
 	mode          uiMode
 	view          viewMode
 	focus         focusPane
+	zoomed        bool
 	selectedDay   time.Time
 	selectedEvent int
 	agendaIndex   int
@@ -506,13 +507,23 @@ func (m Model) handleDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if msg.String() == "esc" {
+	switch msg.String() {
+	case "esc":
 		label := "Cancelled new event"
 		if m.editingEvent != nil {
 			label = "Cancelled edit"
 		}
 		m.clearFormState()
 		return m, m.setToast(label, false)
+
+	case "ctrl+s":
+		if m.eventFormData == nil {
+			return m, nil
+		}
+		if _, err := buildEventFromForm(m.eventFormData, m.now(), m.formatter); err != nil {
+			return m, m.setToast(err.Error(), true)
+		}
+		return m.commitForm()
 	}
 	return m.updateForm(msg)
 }
@@ -624,17 +635,32 @@ func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case "1":
 		m.view = viewMonth
+		m.zoomed = false
 		m.clampSelections()
 		return m, nil
 
 	case "2":
 		m.view = viewWeek
+		m.zoomed = false
 		m.clampSelections()
 		return m, nil
 
 	case "3":
 		m.view = viewAgenda
+		m.zoomed = false
 		m.clampSelections()
+		return m, nil
+
+	case "z":
+		if m.view == viewMonth {
+			m.zoomed = !m.zoomed
+		}
+		return m, nil
+
+	case "esc":
+		if m.zoomed {
+			m.zoomed = false
+		}
 		return m, nil
 
 	case "tab":
@@ -1254,7 +1280,7 @@ func (m Model) renderLayout() string {
 }
 
 func (m Model) renderMonthSplitBody(w, bodyHeight int) string {
-	if w >= splitMinWidth {
+	if w >= splitMinWidth && !m.zoomed {
 		monthWidth := 41
 		if !m.formatter.ISOWeeks {
 			monthWidth = 38
@@ -1274,7 +1300,7 @@ func parseDefaultView(raw string) viewMode {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "week":
 		return viewWeek
-	case "agenda":
+	case "list", "agenda":
 		return viewAgenda
 	default:
 		return viewMonth
