@@ -508,3 +508,26 @@ func TestParseReminderDurationAndOverflow(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatReminderLabel(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want string
+	}{
+		{raw: "", want: ""},
+		{raw: "PT0S", want: "At start"},
+		{raw: "-PT0M", want: "At start"},
+		{raw: "-PT10M", want: "10 min before"},
+		{raw: "-PT15M", want: "15 min before"},
+		{raw: "-PT30M", want: "30 min before"},
+		{raw: "-PT1H", want: "1 hour before"},
+		{raw: "-P1D", want: "1 day before"},
+		{raw: "-P1W", want: "-P1W"},
+	}
+
+	for _, tc := range tests {
+		if got := FormatReminderLabel(tc.raw); got != tc.want {
+			t.Errorf("FormatReminderLabel(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}

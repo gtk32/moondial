@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -363,5 +365,37 @@ func TestDefaultEventTimeRangeLateNight(t *testing.T) {
 			t.Errorf("defaultEventTimeRange(%02d:%02d) = (%q, %q), want (%q, %q)",
 				tc.hour, tc.min, gotStart, gotEnd, tc.wantStart, tc.wantEnd)
 		}
+	}
+}
+
+func TestValidateHHMMAndInteractiveSyncCmd(t *testing.T) {
+	if err := validateHHMM("09:30"); err != nil {
+		t.Errorf("validateHHMM(09:30) unexpected error: %v", err)
+	}
+	if err := validateHHMM("25:99"); err == nil {
+		t.Error("validateHHMM(25:99) expected error, got nil")
+	}
+
+	// cappedBuffer truncates cleanly at limit without error.
+	cb := cappedBuffer{limit: 5}
+	n, err := cb.Write([]byte("hello world"))
+	if err != nil || n != 11 {
+		t.Fatalf("cappedBuffer.Write = (%d, %v), want (11, nil)", n, err)
+	}
+	if got := cb.buf.String(); got != "hello" {
+		t.Errorf("cappedBuffer content = %q, want %q", got, "hello")
+	}
+
+	// interactiveSyncCmd wires stdin/stdout/stderr and captures stderr output.
+	var stdout, stderr bytes.Buffer
+	syncCmd := newInteractiveSyncCmd(exec.Command("ls", "/nonexistent-moondial-test-path-xyz"))
+	syncCmd.SetStdin(strings.NewReader(""))
+	syncCmd.SetStdout(&stdout)
+	syncCmd.SetStderr(&stderr)
+	if err := syncCmd.Run(); err == nil {
+		t.Fatal("expected non-zero exit from ls on nonexistent path")
+	}
+	if syncCmd.CapturedStderr() == "" || stderr.Len() == 0 {
+		t.Errorf("expected stderr to be both captured (%q) and teed (%q)", syncCmd.CapturedStderr(), stderr.String())
 	}
 }

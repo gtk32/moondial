@@ -186,3 +186,40 @@ func TestFormatNotificationEscapesPangoMarkupInBody(t *testing.T) {
 		t.Errorf("body = %q, want %q", body, wantBody)
 	}
 }
+
+func TestNotifySendExecAndMissingBinary(t *testing.T) {
+	// 1. Missing notify-send in PATH must return an explicit error.
+	t.Setenv("PATH", t.TempDir())
+	if err := NotifySend(context.Background(), "Title", "Body"); err == nil || !strings.Contains(err.Error(), "not found in PATH") {
+		t.Fatalf("NotifySend(missing) = %v, want 'not found in PATH'", err)
+	}
+
+	// 2. Mock notify-send script verifies exact argv including "--" delimiter.
+	binDir := t.TempDir()
+	argsFile := filepath.Join(binDir, "args.txt")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + argsFile + "\n"
+	mockPath := filepath.Join(binDir, "notify-send")
+	if err := os.WriteFile(mockPath, []byte(script), 0o700); err != nil {
+		t.Fatalf("write mock notify-send: %v", err)
+	}
+
+	t.Setenv("PATH", binDir)
+	if err := NotifySend(context.Background(), "--urgency=critical Fake", "14:00 – 15:00"); err != nil {
+		t.Fatalf("NotifySend(mock) unexpected error: %v", err)
+	}
+
+	raw, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("read recorded args: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	want := []string{"--app-name=moondial", "--", "--urgency=critical Fake", "14:00 – 15:00"}
+	if len(lines) != len(want) {
+		t.Fatalf("argv = %q, want %q", lines, want)
+	}
+	for i := range want {
+		if lines[i] != want[i] {
+			t.Errorf("argv[%d] = %q, want %q", i, lines[i], want[i])
+		}
+	}
+}

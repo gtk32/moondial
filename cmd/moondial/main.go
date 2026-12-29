@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -20,21 +21,24 @@ import (
 var version = "dev"
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "moondial: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	configPath := flag.String("config", "", "path to config.toml (default: $XDG_CONFIG_HOME/moondial/config.toml)")
-	showVersion := flag.Bool("version", false, "print version and exit")
-	runNotify := flag.Bool("notify", false, "check due VALARM reminders once, send via notify-send, and exit")
-	flag.Parse()
+func run(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("moondial", flag.ContinueOnError)
+	configPath := fs.String("config", "", "path to config.toml (default: $XDG_CONFIG_HOME/moondial/config.toml)")
+	showVersion := fs.Bool("version", false, "print version and exit")
+	runNotify := fs.Bool("notify", false, "check due VALARM reminders once, send via notify-send, and exit")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
 	if *showVersion {
-		fmt.Printf("moondial %s\n", version)
-		return nil
+		_, err := fmt.Fprintf(stdout, "moondial %s\n", version)
+		return err
 	}
 
 	cfg, err := config.Load(*configPath)
