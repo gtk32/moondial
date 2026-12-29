@@ -66,22 +66,30 @@ func run(args []string, stdout io.Writer) error {
 		return nErr
 	}
 
+	var watcher *store.Watcher
+	if cfg.Sync.AutoReload {
+		if w, wErr := store.NewWatcher(calendarDirs(st.Calendars), 0); wErr == nil {
+			watcher = w
+			defer func() { _ = watcher.Close() }()
+		}
+	}
+
 	opts := ui.Options{
 		Loc: time.Local,
 		Reload: func() (*store.Store, error) {
-			return store.LoadWithCache(cfg, time.Local, cacheDir)
+			reloaded, loadErr := store.LoadWithCache(cfg, time.Local, cacheDir)
+			if loadErr != nil {
+				return nil, loadErr
+			}
+			if watcher != nil {
+				// Best-effort watch newly created or discovered calendar directories.
+				_ = watcher.AddDirs(calendarDirs(reloaded.Calendars))
+			}
+			return reloaded, nil
 		},
 	}
-
-	if cfg.Sync.AutoReload {
-		dirs := make([]string, 0, len(st.Calendars))
-		for _, cal := range st.Calendars {
-			dirs = append(dirs, cal.Path)
-		}
-		if watcher, wErr := store.NewWatcher(dirs, 0); wErr == nil {
-			defer func() { _ = watcher.Close() }()
-			opts.WatchCh = watcher.Events()
-		}
+	if watcher != nil {
+		opts.WatchCh = watcher.Events()
 	}
 
 	model, err := ui.NewModel(cfg, st, opts)
@@ -94,4 +102,12 @@ func run(args []string, stdout io.Writer) error {
 		return fmt.Errorf("run TUI: %w", err)
 	}
 	return nil
+}
+
+func calendarDirs(cals []store.Calendar) []string {
+	dirs := make([]string, 0, len(cals))
+	for _, cal := range cals {
+		dirs = append(dirs, cal.Path)
+	}
+	return dirs
 }

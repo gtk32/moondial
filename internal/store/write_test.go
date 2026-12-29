@@ -111,6 +111,33 @@ func TestWatcherDebouncesICSChanges(t *testing.T) {
 	}
 }
 
+func TestWatcherAddDirsWatchesNewlyCreatedCalendar(t *testing.T) {
+	w, err := NewWatcher(nil, 40*time.Millisecond)
+	if err != nil {
+		t.Fatalf("NewWatcher(nil): %v", err)
+	}
+	defer func() { _ = w.Close() }()
+
+	calsRoot := filepath.Join(t.TempDir(), "calendars")
+	_, personalDir, err := CreateLocalCalendar(calsRoot, "personal")
+	if err != nil {
+		t.Fatalf("CreateLocalCalendar: %v", err)
+	}
+	if err := w.AddDirs([]string{personalDir, personalDir, filepath.Join(calsRoot, "missing")}); err != nil {
+		t.Fatalf("AddDirs: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(personalDir, "new.ics"), []byte("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"), 0o600); err != nil {
+		t.Fatalf("write ics: %v", err)
+	}
+
+	select {
+	case <-w.Events():
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for notification from dynamically added directory")
+	}
+}
+
 func TestRunSync(t *testing.T) {
 	if res := RunSync(context.Background(), nil); res.Err == nil {
 		t.Error("RunSync(nil) expected error, got nil")
