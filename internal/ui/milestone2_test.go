@@ -284,3 +284,59 @@ func TestEditMultiDayAllDayPreservesSpan(t *testing.T) {
 		t.Errorf("shifted.End = %v, want %v", shifted.End, wantShiftedEnd)
 	}
 }
+
+func TestQuickAddPreviewMatchesActiveEventDayInListView(t *testing.T) {
+	m, _, _ := newDiskBackedTestModel(t)
+	m.width = 140
+	m.height = 40
+
+	// Seed two events: Dec 23 (selectedDay) and Dec 26.
+	m.store.Events = append(m.store.Events,
+		ical.Event{
+			UID:        "ev-23",
+			CalendarID: "personal",
+			Summary:    "Today Event",
+			Start:      time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC),
+			End:        time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC),
+		},
+		ical.Event{
+			UID:        "ev-26",
+			CalendarID: "personal",
+			Summary:    "Later Event",
+			Start:      time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC),
+			End:        time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC),
+		},
+	)
+	m.refreshCaches()
+
+	// Switch to List view ('3') and move cursor down onto Dec 26 event.
+	m, _ = updateModel(t, m, keyPress("3"))
+	m, _ = updateModel(t, m, keyPress("j"))
+	if m.activeEventDay().Day() != 26 {
+		t.Fatalf("activeEventDay().Day() = %d, want 26", m.activeEventDay().Day())
+	}
+
+	// Open Quick-Add and type a new event; preview must show Dec 26 ("26-12-2026").
+	m, _ = updateModel(t, m, keyPress("A"))
+	for _, ch := range "14:00-15:00 Coffee" {
+		m, _ = updateModel(t, m, keyPress(string(ch)))
+	}
+	view := m.View().Content
+	if !strings.Contains(view, "26-12-2026") {
+		t.Errorf("Quick-Add preview missing active target date 26-12-2026:\n%s", view)
+	}
+
+	// Press Enter -> saved event must land on Dec 26 matching the preview.
+	m, _ = updateModel(t, m, keyPress("enter"))
+	dec26 := m.store.OccurrencesOnDay(time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC), time.UTC)
+	found := false
+	for _, occ := range dec26 {
+		if occ.Summary == "Coffee" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("expected Quick-Add event 'Coffee' on Dec 26, got %+v", dec26)
+	}
+}
