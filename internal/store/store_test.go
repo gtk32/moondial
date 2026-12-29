@@ -259,3 +259,24 @@ func TestBuildCalendarFromConfigSanitizesNameAndIcon(t *testing.T) {
 		t.Errorf("cal.Icon = %q, want %q", cal.Icon, "󰋜")
 	}
 }
+
+func TestLimitedTailBufferBoundsMemoryAndKeepsTail(t *testing.T) {
+	b := &limitedTailBuffer{limit: 10}
+	for _, chunk := range []string{"123456", "7890", "ABCDEF"} {
+		n, err := b.Write([]byte(chunk))
+		if err != nil || n != len(chunk) {
+			t.Fatalf("Write(%q) = (%d, %v), want (%d, nil)", chunk, n, err, len(chunk))
+		}
+	}
+	if got := b.String(); got != "7890ABCDEF" {
+		t.Errorf("limitedTailBuffer = %q, want %q", got, "7890ABCDEF")
+	}
+
+	// Single write larger than limit keeps only the trailing limit bytes.
+	if _, err := b.Write([]byte("0123456789final-err!")); err != nil {
+		t.Fatalf("Write(large): %v", err)
+	}
+	if got := b.String(); got != "final-err!" {
+		t.Errorf("limitedTailBuffer(large) = %q, want %q", got, "final-err!")
+	}
+}

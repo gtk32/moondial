@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
 
 	"github.com/gtk32/moondial/internal/ical"
 )
+
+const maxSyncOutputBytes = 64 * 1024 // 64 KiB tail buffer for background sync output
 
 // SyncResult holds the outcome of executing the configured external sync command.
 type SyncResult struct {
@@ -49,10 +52,13 @@ func RunSync(ctx context.Context, cmd []string) SyncResult {
 	// #nosec G204 -- user-configured sync command executed directly as arg slice (no shell)
 	c := exec.CommandContext(ctx, bin, cmd[1:]...)
 	c.Stdin = nil
+	outBuf := &limitedTailBuffer{limit: maxSyncOutputBytes}
+	c.Stdout = outBuf
+	c.Stderr = outBuf
 	detachControllingTTY(c)
 
-	out, err := c.CombinedOutput()
-	rawOut := string(out)
+	err := c.Run()
+	rawOut := outBuf.String()
 	lastLine := lastNonEmptyLine(rawOut)
 
 	if err != nil {
@@ -126,4 +132,37 @@ func lastNonEmptyLine(s string) string {
 		}
 	}
 	return ""
+}
+
+// limitedTailBuffer bounds captured process output to the last limit bytes so
+// verbose sync commands cannot exhaust memory while still keeping the final
+// error lines intact for classification.
+type limitedTailBuffer struct {
+	mu    sync.Mutex
+	buf   []byte
+	limit int
+}
+
+func (b *limitedTailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.limit <= 0 {
+		return len(p), nil
+	}
+	if len(p) >= b.limit {
+		b.buf = append(b.buf[:0], p[len(p)-b.limit:]...)
+		return len(p), nil
+	}
+	if overflow := len(b.buf) + len(p) - b.limit; overflow > 0 {
+		b.buf = append(b.buf[:0], b.buf[overflow:]...)
+	}
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+func (b *limitedTailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
 }
