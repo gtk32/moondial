@@ -698,13 +698,13 @@ func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "a":
-		if len(m.calendars()) == 0 {
+		if len(m.writableCalendars()) == 0 && strings.TrimSpace(m.cfg.CalendarsDir) != "" {
 			return m.openCreateCalendarModal()
 		}
 		return m.openNewEventForm()
 
 	case "A":
-		if len(m.calendars()) == 0 {
+		if len(m.writableCalendars()) == 0 && strings.TrimSpace(m.cfg.CalendarsDir) != "" {
 			return m.openCreateCalendarModal()
 		}
 		if len(m.writableCalendars()) == 0 {

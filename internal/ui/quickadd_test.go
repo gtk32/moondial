@@ -143,3 +143,20 @@ func TestParseQuickAdd(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveDefaultWritableCalendarPrefersPersonal(t *testing.T) {
+	day := time.Date(2026, time.December, 23, 0, 0, 0, 0, time.UTC)
+	// Simulate alphabetical auto-discovery where "holidays" precedes "personal".
+	cals := []store.Calendar{
+		{ID: "holidays", Name: "holidays", Color: "#ff5189"},
+		{ID: "personal", Name: "personal", Color: "#79dac8"},
+	}
+
+	got, err := ParseQuickAdd("14:00 Dentist", day, "", cals)
+	if err != nil {
+		t.Fatalf("ParseQuickAdd() unexpected error: %v", err)
+	}
+	if got.Calendar.ID != "personal" {
+		t.Errorf("default calendar = %q, want %q", got.Calendar.ID, "personal")
+	}
+}

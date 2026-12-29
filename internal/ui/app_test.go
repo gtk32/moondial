@@ -341,7 +341,8 @@ func TestCreateLocalCalendarCustomNameFromQuickAdd(t *testing.T) {
 	}
 }
 
-func TestReadOnlyOnlyCalendarsDoNotTriggerCreateModal(t *testing.T) {
+func TestReadOnlyOnlyCalendarsOnboardingBehavior(t *testing.T) {
+	// With calendars_dir configured and only read-only calendars present, 'a' opens create modal.
 	cfg, err := config.Default()
 	if err != nil {
 		t.Fatalf("config.Default: %v", err)
@@ -361,10 +362,27 @@ func TestReadOnlyOnlyCalendarsDoNotTriggerCreateModal(t *testing.T) {
 	}
 
 	m, _ = updateModel(t, m, keyPress("a"))
-	if m.mode != modeNormal {
-		t.Fatalf("mode = %v, want modeNormal for read-only setup", m.mode)
+	if m.mode != modeCreateCalendar {
+		t.Fatalf("mode = %v, want modeCreateCalendar when calendars_dir is set", m.mode)
 	}
-	if !m.toastErr || !strings.Contains(m.toast, "No writable calendar") {
-		t.Errorf("unexpected toast: %q (err=%v)", m.toast, m.toastErr)
+	if !strings.Contains(stripANSI(m.View().Content), "No writable calendars found") {
+		t.Errorf("expected read-only onboarding subtitle in modal:\n%s", stripANSI(m.View().Content))
+	}
+
+	// Without calendars_dir configured, 'a' stays in normal mode with an error toast.
+	cfg.CalendarsDir = ""
+	mNoDir, err := NewModel(cfg, st, Options{
+		Loc:      time.UTC,
+		TrashDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewModel (no dir): %v", err)
+	}
+	mNoDir, _ = updateModel(t, mNoDir, keyPress("a"))
+	if mNoDir.mode != modeNormal {
+		t.Fatalf("mode = %v, want modeNormal when calendars_dir is empty", mNoDir.mode)
+	}
+	if !mNoDir.toastErr || !strings.Contains(mNoDir.toast, "No writable calendar") {
+		t.Errorf("unexpected toast: %q (err=%v)", mNoDir.toast, mNoDir.toastErr)
 	}
 }
