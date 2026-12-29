@@ -553,3 +553,27 @@ func TestFormatReminderLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestParseProtectsTimedEventCrossingLocalMidnight(t *testing.T) {
+	amsterdam := mustLoadLocation(t, "Europe/Amsterdam")
+	ics := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"BEGIN:VEVENT",
+		"UID:utc-cross-local-midnight",
+		"DTSTART:20261229T223000Z",
+		"DTEND:20261229T233000Z",
+		"SUMMARY:Late Call",
+		"END:VEVENT",
+		"END:VCALENDAR",
+		"",
+	}, "\r\n")
+
+	events, err := Parse(strings.NewReader(ics), amsterdam)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("Parse() = (%d, %v), want 1 event", len(events), err)
+	}
+	if !events[0].Protected {
+		t.Errorf("expected UTC 22:30Z-23:30Z (23:30-00:30 CET) to be Protected in Europe/Amsterdam")
+	}
+}

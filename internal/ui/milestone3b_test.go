@@ -1,13 +1,17 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/gtk32/moondial/internal/config"
 	"github.com/gtk32/moondial/internal/ical"
+	"github.com/gtk32/moondial/internal/store"
 )
 
 func keySpace() tea.KeyPressMsg {
@@ -204,5 +208,117 @@ func TestGotoBarRendersPreviewAndError(t *testing.T) {
 	errView := stripANSI(m.View().Content)
 	if !strings.Contains(errView, "✗") {
 		t.Errorf("goto bar missing error indicator for invalid input:\n%s", errView)
+	}
+}
+
+func TestEditUTCTimedEventPreservesLocalTimeAndDate(t *testing.T) {
+	tests := []struct {
+		name      string
+		tz        string
+		dtStart   string
+		dtEnd     string
+		nowYear   int
+		nowMonth  time.Month
+		nowDay    int
+		wantDay   int
+		wantStart time.Time
+	}{
+		{
+			name:      "Europe/Amsterdam positive offset keeps 14:00-15:00 CET",
+			tz:        "Europe/Amsterdam",
+			dtStart:   "20261229T130000Z",
+			dtEnd:     "20261229T140000Z",
+			nowYear:   2026,
+			nowMonth:  time.December,
+			nowDay:    29,
+			wantDay:   29,
+			wantStart: time.Date(2026, 12, 29, 13, 0, 0, 0, time.UTC),
+		},
+		{
+			name:      "America/New_York negative offset keeps Dec 29 20:00-21:00 EST",
+			tz:        "America/New_York",
+			dtStart:   "20261230T010000Z",
+			dtEnd:     "20261230T020000Z",
+			nowYear:   2026,
+			nowMonth:  time.December,
+			nowDay:    29,
+			wantDay:   29,
+			wantStart: time.Date(2026, 12, 30, 1, 0, 0, 0, time.UTC),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.tz)
+			if err != nil {
+				t.Fatalf("LoadLocation(%q): %v", tc.tz, err)
+			}
+
+			calsRoot := filepath.Join(t.TempDir(), "calendars")
+			calDir := filepath.Join(calsRoot, "personal")
+			if err := os.MkdirAll(calDir, 0o700); err != nil {
+				t.Fatalf("mkdir calDir: %v", err)
+			}
+
+			ics := strings.Join([]string{
+				"BEGIN:VCALENDAR",
+				"VERSION:2.0",
+				"BEGIN:VEVENT",
+				"UID:utc-edit-test",
+				"DTSTART:" + tc.dtStart,
+				"DTEND:" + tc.dtEnd,
+				"SUMMARY:Doctor",
+				"END:VEVENT",
+				"END:VCALENDAR",
+				"",
+			}, "\r\n")
+			if err := os.WriteFile(filepath.Join(calDir, "utc-edit-test.ics"), []byte(ics), 0o600); err != nil {
+				t.Fatalf("write ics: %v", err)
+			}
+
+			cfg, err := config.Default()
+			if err != nil {
+				t.Fatalf("config.Default: %v", err)
+			}
+			cfg.CalendarsDir = calsRoot
+
+			st, err := store.Load(cfg, loc)
+			if err != nil {
+				t.Fatalf("store.Load: %v", err)
+			}
+
+			fixedNow := time.Date(tc.nowYear, tc.nowMonth, tc.nowDay, 10, 0, 0, 0, loc)
+			m, err := NewModel(cfg, st, Options{
+				Loc:      loc,
+				Now:      func() time.Time { return fixedNow },
+				TrashDir: t.TempDir(),
+			})
+			if err != nil {
+				t.Fatalf("NewModel: %v", err)
+			}
+
+			m, _ = updateModel(t, m, keyPress("tab"))
+			m, _ = updateModel(t, m, keyPress("e"))
+			if m.mode != modeForm || m.eventFormData == nil {
+				t.Fatalf("expected modeForm after 'e', got mode=%v", m.mode)
+			}
+
+			// No-op save via Ctrl+S must keep exact UTC instant and local calendar day.
+			m, _ = updateModel(t, m, tea.KeyPressMsg(tea.Key{Code: 's', Mod: tea.ModCtrl}))
+			if m.mode != modeNormal {
+				t.Fatalf("expected modeNormal after Ctrl+S, got mode=%v (toast=%q)", m.mode, m.toast)
+			}
+			if len(m.store.Events) != 1 {
+				t.Fatalf("len(Events) = %d, want 1", len(m.store.Events))
+			}
+
+			gotStart := m.store.Events[0].Start
+			if !gotStart.Equal(tc.wantStart) {
+				t.Errorf("edited Start = %v (%v), want %v", gotStart.In(loc), gotStart.UTC(), tc.wantStart)
+			}
+			if gotStart.In(loc).Day() != tc.wantDay {
+				t.Errorf("edited local day = %d, want %d", gotStart.In(loc).Day(), tc.wantDay)
+			}
+		})
 	}
 }
