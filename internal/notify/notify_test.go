@@ -163,3 +163,26 @@ func TestRunTriggersWeeklyLookaheadAndReturnsStateSaveErrors(t *testing.T) {
 		t.Fatal("Run(empty cacheDir) expected error, got nil")
 	}
 }
+
+func TestFormatNotificationEscapesPangoMarkupInBody(t *testing.T) {
+	f, err := datefmt.New(datefmt.PresetNL, "", "", true)
+	if err != nil {
+		t.Fatalf("datefmt.New: %v", err)
+	}
+
+	occ := ical.Occurrence{
+		Summary:  "Coffee & Sync <Team>",
+		Location: `Room <3 & <a href="https://evil.example">Click</a>`,
+		Start:    time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC),
+		End:      time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC),
+	}
+
+	title, body := formatNotification(occ, f)
+	if title != "Coffee & Sync <Team>" {
+		t.Errorf("title should remain plain text per Freedesktop spec, got %q", title)
+	}
+	wantBody := `14:00 – 15:00 · Room &lt;3 &amp; &lt;a href="https://evil.example"&gt;Click&lt;/a&gt;`
+	if body != wantBody {
+		t.Errorf("body = %q, want %q", body, wantBody)
+	}
+}

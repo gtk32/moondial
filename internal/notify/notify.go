@@ -28,6 +28,12 @@ const (
 	maxNotifiedStateBytes = 2 * 1024 * 1024 // 2 MiB
 )
 
+var pangoEscaper = strings.NewReplacer(
+	"&", "&amp;",
+	"<", "&lt;",
+	">", "&gt;",
+)
+
 // Sender delivers a desktop notification with a title and body.
 type Sender func(ctx context.Context, title, body string) error
 
@@ -131,7 +137,7 @@ func formatNotification(occ ical.Occurrence, f datefmt.Formatter) (string, strin
 	if loc := strings.TrimSpace(occ.Location); loc != "" {
 		parts = append(parts, loc)
 	}
-	return title, strings.Join(parts, " · ")
+	return title, pangoEscaper.Replace(strings.Join(parts, " · "))
 }
 
 func dedupKey(occ ical.Occurrence) string {
