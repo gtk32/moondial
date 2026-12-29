@@ -37,6 +37,18 @@ func TestSanitizeTextStripsTerminalEscapes(t *testing.T) {
 			allowNewlines: false,
 			want:          "Hello World",
 		},
+		{
+			name:          "strips Unicode BiDi override and isolate controls",
+			input:         "Standup \u202eReversed\u2069 \u200fOK",
+			allowNewlines: false,
+			want:          "Standup Reversed OK",
+		},
+		{
+			name:          "strips colon-subparameter truecolor CSI without residue",
+			input:         "\x1b[38:2:255:0:0mAlert\x1b[>4;2m!",
+			allowNewlines: false,
+			want:          "Alert!",
+		},
 	}
 
 	for _, tc := range tests {

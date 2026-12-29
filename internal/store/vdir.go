@@ -286,7 +286,7 @@ func (s *Store) visibleEvents(includeHidden bool) []ical.Event {
 }
 
 func buildCalendarFromConfig(c config.CalendarConfig, idx int) Calendar {
-	name := strings.TrimSpace(c.Name)
+	name := ical.SanitizeText(c.Name, false)
 	if name == "" {
 		name = readVdirMeta(c.Path, "displayname")
 	}
@@ -305,7 +305,7 @@ func buildCalendarFromConfig(c config.CalendarConfig, idx int) Calendar {
 	return Calendar{
 		ID:       c.ID,
 		Name:     name,
-		Icon:     c.Icon,
+		Icon:     ical.SanitizeText(c.Icon, false),
 		Path:     filepath.Clean(c.Path),
 		Color:    color,
 		ReadOnly: c.ReadOnly,

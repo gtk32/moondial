@@ -242,3 +242,20 @@ func TestClassifySyncErrorSanitizesTerminalEscapes(t *testing.T) {
 		t.Errorf("ClassifySyncError() = %q, want sanitized error line", msg)
 	}
 }
+
+func TestBuildCalendarFromConfigSanitizesNameAndIcon(t *testing.T) {
+	dir := t.TempDir()
+	cal := buildCalendarFromConfig(config.CalendarConfig{
+		ID:   "personal",
+		Name: "\x1b]52;c;cHdu\x07Per\u202esonal",
+		Icon: "\x1b[31m󰋜\x1b[0m",
+		Path: dir,
+	}, 0)
+
+	if cal.Name != "Personal" {
+		t.Errorf("cal.Name = %q, want %q", cal.Name, "Personal")
+	}
+	if cal.Icon != "󰋜" {
+		t.Errorf("cal.Icon = %q, want %q", cal.Icon, "󰋜")
+	}
+}

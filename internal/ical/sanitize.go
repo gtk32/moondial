@@ -10,7 +10,7 @@ import (
 // so untrusted external .ics invites can never inject terminal control codes.
 var ansiSequenceRE = regexp.MustCompile(
 	`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)` + // OSC sequences (e.g. clipboard/title)
-		`|\x1b\[[0-9;?]*[ -/]*[@-~]` + // CSI sequences (e.g. colors/cursor/clear)
+		`|\x1b\[[0-9:;<=>?]*[ -/]*[@-~]` + // CSI sequences (ECMA-48 full parameter range)
 		`|\x1b[@-Z\\-_]`, // 2-byte ESC sequences
 )
 
@@ -38,7 +38,7 @@ func SanitizeText(s string, allowNewlines bool) string {
 				b.WriteByte(' ')
 			}
 		default:
-			if unicode.IsControl(r) {
+			if unicode.IsControl(r) || isBiDiControl(r) {
 				continue
 			}
 			b.WriteRune(r)
@@ -49,4 +49,11 @@ func SanitizeText(s string, allowNewlines bool) string {
 		return strings.TrimSpace(b.String())
 	}
 	return b.String()
+}
+
+func isBiDiControl(r rune) bool {
+	return r == 0x061C ||
+		(r >= 0x200E && r <= 0x200F) ||
+		(r >= 0x202A && r <= 0x202E) ||
+		(r >= 0x2066 && r <= 0x2069)
 }
