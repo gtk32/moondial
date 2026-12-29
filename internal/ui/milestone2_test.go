@@ -243,3 +243,44 @@ func TestDetailAndToastBlockTerminalEscapeInjection(t *testing.T) {
 		t.Errorf("footer toast view leaked OSC 52 sequence")
 	}
 }
+
+func TestEditMultiDayAllDayPreservesSpan(t *testing.T) {
+	m, _, _ := newDiskBackedTestModel(t)
+	now := m.now()
+
+	orig := ical.Event{
+		UID:        "vacation-5d",
+		CalendarID: "personal",
+		Summary:    "Winter Vacation",
+		Start:      time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC),
+		End:        time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC),
+		AllDay:     true,
+	}
+
+	_, data := newEditEventForm(orig, now, m.formatter, m.theme, 100)
+	if data.AllDaySpanDays != 5 {
+		t.Fatalf("AllDaySpanDays = %d, want 5", data.AllDaySpanDays)
+	}
+
+	// Edit title only -> must keep 5-day span (Dec 23..28).
+	data.Title = "Winter Vacation Updated"
+	edited, err := buildEventFromForm(data, now, m.formatter)
+	if err != nil {
+		t.Fatalf("buildEventFromForm(title edit) error: %v", err)
+	}
+	wantEnd := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	if !edited.End.Equal(wantEnd) {
+		t.Errorf("edited.End = %v, want %v", edited.End, wantEnd)
+	}
+
+	// Shift start date forward by 1 day -> entire 5-day span shifts to Dec 24..29.
+	data.Date = "24-12-2026"
+	shifted, err := buildEventFromForm(data, now, m.formatter)
+	if err != nil {
+		t.Fatalf("buildEventFromForm(date shift) error: %v", err)
+	}
+	wantShiftedEnd := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	if !shifted.End.Equal(wantShiftedEnd) {
+		t.Errorf("shifted.End = %v, want %v", shifted.End, wantShiftedEnd)
+	}
+}

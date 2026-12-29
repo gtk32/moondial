@@ -125,6 +125,28 @@ func TestComplexEventsMarkedProtected(t *testing.T) {
 			}, "\r\n"),
 			wantProtected: true,
 		},
+		{
+			name: "overnight timed event marks event protected",
+			ics: strings.Join([]string{
+				"BEGIN:VCALENDAR", "VERSION:2.0",
+				"BEGIN:VEVENT", "UID:overnight-1",
+				"DTSTART:20261223T220000Z", "DTEND:20261224T020000Z",
+				"SUMMARY:Night Shift",
+				"END:VEVENT", "END:VCALENDAR", "",
+			}, "\r\n"),
+			wantProtected: true,
+		},
+		{
+			name: "multi-day all-day event remains editable",
+			ics: strings.Join([]string{
+				"BEGIN:VCALENDAR", "VERSION:2.0",
+				"BEGIN:VEVENT", "UID:vacation-5d",
+				"DTSTART;VALUE=DATE:20261223", "DTEND;VALUE=DATE:20261228",
+				"SUMMARY:Winter Vacation",
+				"END:VEVENT", "END:VCALENDAR", "",
+			}, "\r\n"),
+			wantProtected: false,
+		},
 	}
 
 	for _, tc := range tests {
