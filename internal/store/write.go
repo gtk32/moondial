@@ -396,6 +396,15 @@ func ValidateLocalCalendarName(raw string) (string, error) {
 	if err := config.ValidateSafeID(name); err != nil {
 		return "", err
 	}
+	for _, r := range name {
+		isSlug := (r >= 'a' && r <= 'z') ||
+			(r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') ||
+			r == '-' || r == '_'
+		if !isSlug {
+			return "", fmt.Errorf("calendar name %q: use letters, numbers, '-' or '_'", name)
+		}
+	}
 	return name, nil
 }
 

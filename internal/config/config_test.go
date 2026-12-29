@@ -195,6 +195,7 @@ func TestValidateSafeID(t *testing.T) {
 		{id: "a/b", wantErr: true},
 		{id: `a\b`, wantErr: true},
 		{id: "bad\nid", wantErr: true},
+		{id: "work\u202elive", wantErr: true},
 	}
 
 	for _, tc := range tests {

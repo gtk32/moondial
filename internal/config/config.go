@@ -247,11 +247,18 @@ func ValidateSafeID(id string) error {
 		return fmt.Errorf("invalid id %q: must not contain path separators", id)
 	}
 	for _, r := range id {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || isBiDiControl(r) {
 			return fmt.Errorf("invalid id %q: must not contain control characters", id)
 		}
 	}
 	return nil
+}
+
+func isBiDiControl(r rune) bool {
+	return r == 0x061C ||
+		(r >= 0x200E && r <= 0x200F) ||
+		(r >= 0x202A && r <= 0x202E) ||
+		(r >= 0x2066 && r <= 0x2069)
 }
 
 func (c *Config) normalizePaths() error {
