@@ -68,7 +68,7 @@ func parseVEvent(comp *goical.Component, loc *time.Location) (Event, error) {
 		return Event{}, err
 	}
 
-	uid := propText(comp, goical.PropUID)
+	uid := SanitizeText(propText(comp, goical.PropUID), false)
 	summary := SanitizeText(propText(comp, goical.PropSummary), false)
 	description := SanitizeText(propText(comp, goical.PropDescription), true)
 	location := SanitizeText(propText(comp, goical.PropLocation), false)
@@ -76,7 +76,7 @@ func parseVEvent(comp *goical.Component, loc *time.Location) (Event, error) {
 
 	rruleRaw := ""
 	if rp := comp.Props.Get(goical.PropRecurrenceRule); rp != nil {
-		rruleRaw = strings.TrimSpace(rp.Value)
+		rruleRaw = SanitizeText(rp.Value, false)
 	}
 
 	exDates := parseExDates(comp, loc)

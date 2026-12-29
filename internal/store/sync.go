@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/gtk32/moondial/internal/ical"
 )
 
 // SyncResult holds the outcome of executing the configured external sync command.
@@ -119,8 +121,8 @@ func looksLikeAuthFailure(output string) bool {
 func lastNonEmptyLine(s string) string {
 	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
-		if trimmed := strings.TrimSpace(lines[i]); trimmed != "" {
-			return trimmed
+		if cleaned := ical.SanitizeText(lines[i], false); cleaned != "" {
+			return cleaned
 		}
 	}
 	return ""

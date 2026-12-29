@@ -141,3 +141,45 @@ func TestComplexEventsMarkedProtected(t *testing.T) {
 		})
 	}
 }
+
+func TestParseAndDescribeRRuleSanitizesTerminalEscapes(t *testing.T) {
+	osc52 := "\x1b]52;c;cHduZWQ=\x07"
+	ics := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"BEGIN:VEVENT",
+		"UID:evil-" + osc52 + "uid",
+		"DTSTART:20261223T090000Z",
+		"DTEND:20261223T100000Z",
+		"SUMMARY:Meeting",
+		"RRULE:X-EVIL=" + osc52 + "CUSTOM",
+		"END:VEVENT",
+		"END:VCALENDAR",
+		"",
+	}, "\r\n")
+
+	events, err := Parse(strings.NewReader(ics), time.UTC)
+	if err != nil {
+		t.Fatalf("Parse() error: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("len(events) = %d, want 1", len(events))
+	}
+
+	ev := events[0]
+	if strings.Contains(ev.UID, "\x1b") || strings.Contains(ev.UID, "\x07") {
+		t.Errorf("ev.UID retained escape sequence: %q", ev.UID)
+	}
+	if strings.Contains(ev.RRule, "\x1b") || strings.Contains(ev.RRule, "\x07") {
+		t.Errorf("ev.RRule retained escape sequence: %q", ev.RRule)
+	}
+
+	// Direct defense-in-depth check on DescribeRRule as well.
+	described := DescribeRRule("X-EVIL=" + osc52 + "\x1b[31mRAW\x1b[0m")
+	if strings.Contains(described, "\x1b") || strings.Contains(described, "\x07") {
+		t.Errorf("DescribeRRule retained escape sequence: %q", described)
+	}
+	if described != "X-EVIL=RAW" {
+		t.Errorf("DescribeRRule = %q, want %q", described, "X-EVIL=RAW")
+	}
+}

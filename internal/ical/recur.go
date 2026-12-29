@@ -79,7 +79,7 @@ func Expand(events []Event, rangeStart, rangeEnd time.Time, loc *time.Location) 
 
 // DescribeRRule produces a concise English recurrence summary for the event detail modal.
 func DescribeRRule(raw string) string {
-	clean := strings.TrimSpace(raw)
+	clean := SanitizeText(raw, false)
 	if clean == "" {
 		return ""
 	}

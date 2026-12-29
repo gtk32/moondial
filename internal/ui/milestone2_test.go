@@ -207,3 +207,39 @@ func TestBuildEventFromForm(t *testing.T) {
 		t.Errorf("unexpected all-day event: %+v", allDayEv)
 	}
 }
+
+func TestDetailAndToastBlockTerminalEscapeInjection(t *testing.T) {
+	m, _, _ := newDiskBackedTestModel(t)
+	osc52 := "\x1b]52;c;cHduZWQ=\x07"
+
+	// 1. Detail modal with unsanitized RRule must not emit OSC 52 sequences.
+	m.store.Events = append(m.store.Events, ical.Event{
+		UID:        "evil-1",
+		CalendarID: "personal",
+		Summary:    "Invite",
+		Start:      time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC),
+		End:        time.Date(2026, 12, 23, 11, 0, 0, 0, time.UTC),
+		RRule:      "X-EVIL=" + osc52 + "RAW",
+	})
+	m.refreshCaches()
+
+	m, _ = updateModel(t, m, keyPress("enter"))
+	if m.mode != modeDetail {
+		t.Fatalf("mode = %v, want modeDetail", m.mode)
+	}
+	if strings.Contains(m.View().Content, "]52;c;") || strings.Contains(m.View().Content, "\x07") {
+		t.Errorf("detail view leaked OSC 52 sequence")
+	}
+
+	// 2. Sync failure toast with OSC 52 must be sanitized before rendering.
+	m, _ = updateModel(t, m, keyPress("esc"))
+	m, _ = updateModel(t, m, syncDoneMsg{
+		res: store.SyncResult{Err: errors.New("remote: " + osc52 + "failed")},
+	})
+	if strings.Contains(m.toast, "\x1b") || strings.Contains(m.toast, "\x07") {
+		t.Errorf("m.toast leaked escape sequence: %q", m.toast)
+	}
+	if strings.Contains(m.View().Content, "]52;c;") || strings.Contains(m.View().Content, "\x07") {
+		t.Errorf("footer toast view leaked OSC 52 sequence")
+	}
+}

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -176,5 +177,23 @@ func TestDiscoverAndLoadVdirCalendars(t *testing.T) {
 	occsAfterHide := st.OccurrencesOnDay(day, time.UTC)
 	if len(occsAfterHide) != 1 || occsAfterHide[0].UID != "p-1" || occsAfterHide[0].Overlaps {
 		t.Errorf("unexpected occurrences after hiding work: %+v", occsAfterHide)
+	}
+}
+
+func TestClassifySyncErrorSanitizesTerminalEscapes(t *testing.T) {
+	osc52 := "\x1b]52;c;cHduZWQ=\x07"
+	rawErr := errors.New("exit status 1")
+	output := "remote: \x1b[31mHTTP 500\x1b[0m " + osc52 + "boom\n\x1b[0m\n"
+
+	got := ClassifySyncError(rawErr, output, false)
+	if got == nil {
+		t.Fatal("ClassifySyncError() returned nil")
+	}
+	msg := got.Error()
+	if strings.Contains(msg, "\x1b") || strings.Contains(msg, "\x07") {
+		t.Errorf("ClassifySyncError() leaked escape sequence: %q", msg)
+	}
+	if !strings.Contains(msg, "HTTP 500 boom") {
+		t.Errorf("ClassifySyncError() = %q, want sanitized error line", msg)
 	}
 }
