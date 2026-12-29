@@ -11,7 +11,7 @@
 - **Native `vdirsyncer` two-way workflow:** Reads local `.ics` vdir folders, auto-reloads on disk changes (`fsnotify`), writes valid RFC 5545 `.ics` files atomically so `vdirsyncer` syncs them upstream (e.g., Migadu), and supports manual async sync (`S`).
 - **International date formats:** English-only UI/CLI with configurable date-format presets in `config.toml` (`iso`, `eu`, `nl`, `uk`, `us`) plus a live in-session preset switcher, `24h`/`12h` clock, configurable `week_start` (`monday` / `sunday`), and ISO week numbers.
 - **Holidays (v1):** Displayed via external read-only `.ics` calendars synced through `vdirsyncer` (pure Unix/KISS). Architecture stays modular so an optional built-in holiday provider can be added later if desired.
-- **Event management:** View events, detect scheduling overlaps, create events via both a structured `huh/v2` form (`a`) and a clean quick-add bar (`A`), jump quickly to any date or week (`g`), edit local/safe events (`e`), and delete safely (`d`) with confirmation and local trash protection.
+- **Event management:** View events, detect scheduling overlaps, create events via both a structured `huh/v2` form (`a`, with `Ctrl+S` instant save and `VALARM` reminders) and a clean quick-add bar (`A`), jump quickly to any date or week (`g`), edit local/safe events (`e`), delete safely (`d`) with confirmation and local trash protection, and trigger optional desktop reminders via `moondial --notify` (`notify-send`).
 - **Nerd Fonts & Emoji:** Nerd Fonts only (no ASCII fallback icon mode); full display-width safety for emojis and Nerd Font glyphs in calendar icons and event text.
 - **Moonfly Neon aesthetic:** Spicier Moonfly palette with truecolor header gradient, crisp rounded borders, transparent-background support, and a calmer `moonfly-classic` preset.
 
@@ -34,7 +34,7 @@ Built on the Moonfly palette (`#080808` canvas, `#bdbdbd` body text) with added 
 |---|---|---|
 | Canvas / Background | `#080808` *(or transparent)* | Main background (`transparent_bg = true` default) |
 | Surface (Card / Modal) | `#101116` | Subtle fill for modals and detail panes |
-| Surface Active | `#191b24` | Highlighted row in agenda/event lists |
+| Surface Active | `#282c3e` | Highlighted row in agenda/event lists |
 | Border Inactive | `#323437` | Rounded border of unfocused panes |
 | Border Focus | `#ff5189` / `#ae81ff` | Hot crimson or electric violet on active pane |
 | Text Primary | `#e4e4e4` | Titles, dates, active events |
@@ -83,10 +83,10 @@ The UI language is always **English** (month names, weekday labels, menus, help,
 
 ## 4. Screen Layout & Views
 
-### 4.1 Default Split-View (`1` — Month + Day Agenda)
+### 4.1 Default Split-View (`1` — Overview: Month + Day)
 
 ```text
-╭─ 󰃭 MOONDIAL  December 2026  W52 ──────────────── [Month] Week Agenda  ✓ synced 2m ─╮
+╭─ 󰃭 MOONDIAL  December 2026  W52 ─────────── [Overview [1]] Week [2] List [3] ✓ 2m ─╮
 │                                                                                    │
 │ ╭─ December 2026 ───────────────────╮ ╭─ Wed, 23-12-2026 ────────────────────────╮ │
 │ │     Mo  Tu  We  Th  Fr  Sa  Su    │ │                                          │ │
@@ -108,11 +108,11 @@ The UI language is always **English** (month names, weekday labels, menus, help,
 ╰────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
-- Responsive layout: on narrow terminals (`< 90` columns), switches cleanly to a stacked or single-pane view with `Tab` to toggle focus.
+- Responsive layout: on narrow terminals (`< 90` columns), switches cleanly to a stacked or single-pane view with `Tab` to toggle focus; press `z` in Overview to zoom the active pane fullscreen (`Esc` or `z` returns to split view).
 
-### 4.2 Week View (`2`) & Agenda View (`3`)
+### 4.2 Week View (`2`) & List View (`3`)
 - **Week view (`2`):** 7-day columns (`Mo–Su` or `Su–Sa`), ISO week number, `ALL DAY` header strip, chronological event blocks with overlap badges.
-- **Agenda view (`3`):** Continuous chronological list for upcoming 14/30 days grouped by formatted day headers (e.g., `Today — Wed, 23-12-2026`, `Tomorrow — Thu, 24-12-2026`).
+- **List view (`3`):** Continuous chronological list for upcoming 30 days grouped by formatted day headers (e.g., `Today — Wed, 23-12-2026`, `Tomorrow — Thu, 24-12-2026`).
 
 ### 4.3 Event Detail Modal (`Enter`)
 Centered Lip Gloss v2 overlay:
@@ -123,7 +123,7 @@ Centered Lip Gloss v2 overlay:
 - Footer actions: `[e] edit` (if editable), `[d] delete` (if editable), `[Esc] close`
 
 ### 4.4 Full New/Edit Event Modal (`a` / `e`)
-Built with **`charm.land/huh/v2`** in the Moonfly Neon theme:
+Built with **`charm.land/huh/v2`** in the Moonfly Neon theme (press `Ctrl+S` from any field to save immediately):
 1. **Title** (required)
 2. **Calendar** (writable calendars only; default from config)
 3. **Date** (prefilled with selected date; supports ISO, active preset, or relative shortcuts like `+1d`, `tomorrow`)
@@ -131,8 +131,9 @@ Built with **`charm.land/huh/v2`** in the Moonfly Neon theme:
 5. **Start & End** (smart default: next full hour + 1 hour duration)
 6. **Emoji** (optional searchable select via `/` with smart English keyword suggestions, `None` default)
 7. **Repeat** (`None`, `Daily`, `Weekly`, `Monthly`, `Yearly`)
-8. **Location** (optional)
-9. **Notes** (optional, multiline)
+8. **Reminder** (`None`, `At start`, `10 min`, `15 min`, `30 min`, `1 hour`, `1 day before` — written as RFC 5545 `VALARM`)
+9. **Location** (optional)
+10. **Notes** (optional, multiline)
 
 ### 4.5 Quick-Add Bar (`A`)
 A single uncluttered inline prompt at the bottom of the screen for fast capture on the selected day (no modal clutter):
@@ -164,9 +165,10 @@ A compact single-line inline prompt:
 | `t` | Jump to **today** |
 | `g` | **Jump to date / week** inline prompt |
 | `Tab` | Switch focus between panes |
-| `1` / `2` / `3` | Switch view: **Month+Day** / **Week** / **Agenda** |
+| `1` / `2` / `3` | Switch view: **Overview** / **Week** / **List** |
+| `z` | Toggle fullscreen zoom on active Overview pane |
 | `Enter` | Open event details |
-| `a` | **New event** (`huh/v2` form modal) |
+| `a` | **New event** (`huh/v2` form modal; `Ctrl+S` saves immediately) |
 | `A` | **Quick-add** inline bar |
 | `e` | Edit event (local/safe events only) |
 | `d` | Safe delete event (confirmation + trash) |
@@ -225,7 +227,7 @@ date_format = "nl"              # "iso" | "eu" | "nl" | "uk" | "us"
 time_format = "24h"             # "24h" | "12h" (optional; overrides preset default)
 week_start = "monday"           # "monday" | "sunday" (optional; overrides preset default)
 iso_weeks = true
-default_view = "month"          # "month" | "week" | "agenda"
+default_view = "overview"       # "overview" | "week" | "list" ("month"/"agenda" aliases accepted)
 calendars_dir = "~/.local/share/calendars"
 default_calendar = "personal"
 
@@ -292,11 +294,12 @@ moondial/
 ├── docs/
 │   └── SPEC.md
 ├── cmd/moondial/
-│   └── main.go                 # Entrypoint, flags (--config, --version), tea.NewProgram
+│   └── main.go                 # Entrypoint, flags (--config, --version, --notify), tea.NewProgram
 ├── internal/
 │   ├── config/                 # XDG paths, TOML config, validation, defaults
 │   ├── datefmt/                # Presets (iso/eu/nl/uk/us), live cycler, week numbers
-│   ├── ical/                   # Parse, RRULE/EXDATE/RECURRENCE-ID, TZ, overlap, RFC 5545 writer
+│   ├── ical/                   # Parse, RRULE/EXDATE/RECURRENCE-ID, VALARM, TZ, overlap, RFC 5545 writer
+│   ├── notify/                 # One-shot --notify VALARM reminder delivery via notify-send
 │   ├── store/                  # vdir discovery, parallel load, atomic CRUD, trash/undo, fsnotify, cache
 │   ├── theme/                  # Moonfly Neon & Classic palettes, styles, truecolor gradient
 │   └── ui/                     # Bubble Tea v2 root model, views, overlays, huh/v2 form, quick-add, goto
