@@ -58,6 +58,51 @@ func TestVerifyInsideDirRejectsSymlinkEscape(t *testing.T) {
 	}
 }
 
+func TestVerifyInsideDirRejectsDanglingSymlink(t *testing.T) {
+	calDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	danglingTarget := filepath.Join(outsideDir, "nonexistent.ics")
+	linkPath := filepath.Join(calDir, "dangling.ics")
+	if err := os.Symlink(danglingTarget, linkPath); err != nil {
+		t.Fatalf("create dangling symlink: %v", err)
+	}
+
+	if err := VerifyInsideDir(calDir, linkPath); err == nil {
+		t.Fatal("VerifyInsideDir() allowed dangling symlink, expected error")
+	}
+}
+
+func TestReadFileBoundedRejectsOversizedAndSymlinkEscape(t *testing.T) {
+	baseDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	okPath := filepath.Join(baseDir, "small.bin")
+	if err := os.WriteFile(okPath, []byte("hello"), 0o600); err != nil {
+		t.Fatalf("write small file: %v", err)
+	}
+	got, err := ReadFileBounded(baseDir, okPath, 5)
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("ReadFileBounded(exact limit) = (%q, %v), want (%q, nil)", got, err, "hello")
+	}
+
+	if _, err := ReadFileBounded(baseDir, okPath, 4); err == nil {
+		t.Fatal("ReadFileBounded(oversized) expected error, got nil")
+	}
+
+	outsideFile := filepath.Join(outsideDir, "secret.bin")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	linkPath := filepath.Join(baseDir, "escape.bin")
+	if err := os.Symlink(outsideFile, linkPath); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if _, err := ReadFileBounded(baseDir, linkPath, 1024); err == nil {
+		t.Fatal("ReadFileBounded(symlink escape) expected error, got nil")
+	}
+}
+
 func TestDiscoverAndLoadVdirCalendars(t *testing.T) {
 	root := t.TempDir()
 	personalDir := filepath.Join(root, "personal")

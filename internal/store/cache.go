@@ -18,6 +18,7 @@ import (
 const (
 	indexCacheVersion  = 1
 	indexCacheFilename = "index.gob"
+	maxIndexCacheBytes = 32 * 1024 * 1024 // 32 MiB
 )
 
 type indexCacheFile struct {
@@ -222,7 +223,7 @@ func readIndexCache(cacheDir string) map[string]cachedICSFile {
 	if err != nil {
 		return nil
 	}
-	data, err := os.ReadFile(cachePath) // #nosec G304 -- SafeJoin verified inside cacheDir
+	data, err := ReadFileBounded(cacheDir, cachePath, maxIndexCacheBytes)
 	if err != nil {
 		return nil
 	}
@@ -254,5 +255,5 @@ func writeIndexCache(cacheDir string, entries map[string]cachedICSFile) {
 	if err := gob.NewEncoder(&buf).Encode(cf); err != nil {
 		return
 	}
-	_ = writeFileAtomic(filepath.Clean(cacheDir), cachePath, buf.Bytes())
+	_ = WriteFileAtomic(filepath.Clean(cacheDir), cachePath, buf.Bytes())
 }

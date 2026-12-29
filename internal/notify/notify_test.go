@@ -2,6 +2,8 @@ package notify
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -83,5 +85,45 @@ func TestRunTriggersDueAlarmsAndDeduplicates(t *testing.T) {
 	}
 	if count2 != 0 || len(got) != 1 {
 		t.Fatalf("Run(2) duplicated notification: count=%d total=%d", count2, len(got))
+	}
+}
+
+func TestSaveNotifiedStateDoesNotFollowDanglingTempSymlink(t *testing.T) {
+	now := time.Date(2026, time.December, 23, 13, 46, 0, 0, time.UTC)
+	cacheDir := t.TempDir()
+	outsideDir := t.TempDir()
+	pwnTarget := filepath.Join(outsideDir, "pwn.json")
+
+	// Plant a dangling symlink at the old predictable temp filename.
+	if err := os.Symlink(pwnTarget, filepath.Join(cacheDir, ".tmp-notified")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	f, err := datefmt.New(datefmt.PresetNL, "", "", true)
+	if err != nil {
+		t.Fatalf("datefmt.New: %v", err)
+	}
+	st := &store.Store{
+		Calendars: []store.Calendar{{ID: "personal", Name: "Personal"}},
+		Events: []ical.Event{{
+			UID:        "ev-due",
+			CalendarID: "personal",
+			Summary:    "Standup",
+			Start:      time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC),
+			End:        time.Date(2026, 12, 23, 14, 30, 0, 0, time.UTC),
+			Reminder:   "-PT15M",
+		}},
+	}
+
+	noop := func(_ context.Context, _, _ string) error { return nil }
+	if _, err := Run(context.Background(), st, f, cacheDir, now, noop); err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	if _, err := os.Stat(pwnTarget); !os.IsNotExist(err) {
+		t.Fatalf("dangling .tmp-notified symlink was followed outside cacheDir (stat err=%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, stateFilename)); err != nil {
+		t.Fatalf("expected %s to be written safely inside cacheDir: %v", stateFilename, err)
 	}
 }

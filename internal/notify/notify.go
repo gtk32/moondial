@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	stateFilename   = "notified.json"
-	fireGraceWindow = 5 * time.Minute
-	stateRetention  = 7 * 24 * time.Hour
+	stateFilename         = "notified.json"
+	fireGraceWindow       = 5 * time.Minute
+	stateRetention        = 7 * 24 * time.Hour
+	maxNotifiedStateBytes = 2 * 1024 * 1024 // 2 MiB
 )
 
 // Sender delivers a desktop notification with a title and body.
@@ -141,7 +142,7 @@ func loadNotifiedState(cacheDir string, now time.Time) map[string]int64 {
 	if err != nil {
 		return out
 	}
-	data, err := os.ReadFile(path) // #nosec G304 -- SafeJoin verified inside cacheDir
+	data, err := store.ReadFileBounded(cacheDir, path, maxNotifiedStateBytes)
 	if err != nil {
 		return out
 	}
@@ -176,11 +177,5 @@ func saveNotifiedState(cacheDir string, state map[string]int64) {
 		return
 	}
 
-	tmp := filepath.Join(filepath.Clean(cacheDir), ".tmp-notified")
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-	}
+	_ = store.WriteFileAtomic(filepath.Clean(cacheDir), dst, data)
 }
