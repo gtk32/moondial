@@ -156,8 +156,12 @@ func expandRecurring(ev *Event, overridden []time.Time, rangeStart, rangeEnd tim
 	}
 
 	opt.Dtstart = ev.Start
-	if !opt.Until.IsZero() && opt.Until.Location() == time.UTC && ev.Start.Location() != time.UTC {
-		opt.Until = opt.Until.In(ev.Start.Location())
+	if !opt.Until.IsZero() {
+		if ev.AllDay {
+			opt.Until = time.Date(opt.Until.Year(), opt.Until.Month(), opt.Until.Day(), 23, 59, 59, 0, ev.Start.Location())
+		} else if opt.Until.Location() == time.UTC && ev.Start.Location() != time.UTC {
+			opt.Until = opt.Until.In(ev.Start.Location())
+		}
 	}
 
 	rule, err := rrule.NewRRule(*opt)

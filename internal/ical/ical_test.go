@@ -430,3 +430,45 @@ func TestExpandPathologicalRRuleBounded(t *testing.T) {
 		})
 	}
 }
+
+func TestAllDayUntilInclusiveAcrossTimezones(t *testing.T) {
+	ics := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"BEGIN:VEVENT",
+		"UID:allday-until",
+		"DTSTART;VALUE=DATE:20261201",
+		"RRULE:FREQ=DAILY;UNTIL=20261205",
+		"SUMMARY:Five-Day Series",
+		"END:VEVENT",
+		"END:VCALENDAR",
+		"",
+	}, "\r\n")
+
+	zones := []string{"America/New_York", "UTC", "Europe/Amsterdam"}
+	for _, tz := range zones {
+		t.Run(tz, func(t *testing.T) {
+			loc := mustLoadLocation(t, tz)
+			events, err := Parse(strings.NewReader(ics), loc)
+			if err != nil {
+				t.Fatalf("Parse() error: %v", err)
+			}
+
+			occs := Expand(
+				events,
+				time.Date(2026, 12, 1, 0, 0, 0, 0, loc),
+				time.Date(2026, 12, 10, 0, 0, 0, 0, loc),
+				loc,
+			)
+			if len(occs) != 5 {
+				t.Fatalf("%s: len(occs) = %d, want 5", tz, len(occs))
+			}
+			for i, occ := range occs {
+				wantDay := i + 1
+				if occ.Start.Day() != wantDay {
+					t.Errorf("%s: occ[%d].Start.Day() = %d, want %d", tz, i, occ.Start.Day(), wantDay)
+				}
+			}
+		})
+	}
+}
