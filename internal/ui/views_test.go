@@ -329,3 +329,37 @@ func TestCtrlSQuickSaveAndOverviewZoom(t *testing.T) {
 		t.Fatal("expected zoomed=false after 'esc'")
 	}
 }
+
+func TestDayPaneScrollTracksExactSelectedLineWithLocations(t *testing.T) {
+	m, _, _ := newDiskBackedTestModel(t)
+	m.width = 110
+	m.height = 18
+
+	// Seed 6 timed events with locations (4 lines each -> 24+ lines, exceeding short pane).
+	for i := range 6 {
+		hour := 8 + i
+		m.store.Events = append(m.store.Events, ical.Event{
+			UID:        "loc-ev-" + string(rune('a'+i)),
+			CalendarID: "personal",
+			Summary:    "Event " + string(rune('A'+i)),
+			Location:   "Room " + string(rune('1'+i)),
+			Start:      time.Date(2026, 12, 23, hour, 0, 0, 0, time.UTC),
+			End:        time.Date(2026, 12, 23, hour, 45, 0, 0, time.UTC),
+		})
+	}
+	m.refreshCaches()
+
+	// Focus Day pane and move to the last event ("Event F").
+	m, _ = updateModel(t, m, keyPress("tab"))
+	for range 5 {
+		m, _ = updateModel(t, m, keyPress("j"))
+	}
+	if m.selectedEvent != 5 {
+		t.Fatalf("selectedEvent = %d, want 5", m.selectedEvent)
+	}
+
+	rendered := stripANSI(m.View().Content)
+	if !strings.Contains(rendered, "▸") || !strings.Contains(rendered, "Event F") {
+		t.Errorf("expected selected last event ('▸' and 'Event F') to remain visible in scrolled day pane:\n%s", rendered)
+	}
+}

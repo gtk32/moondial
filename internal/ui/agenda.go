@@ -52,19 +52,20 @@ func (m Model) renderDayPane(width, height int) string {
 		return m.wrapDayPane(strings.Join(lines, "\n"), width, height)
 	}
 
-	bodyLines := m.buildDayEventLines(occs, upcoming, now, isToday, innerWidth)
+	bodyLines, selectedStartLine := m.buildDayEventLines(occs, upcoming, now, isToday, innerWidth)
 	avail := max(innerHeight-len(lines), 1)
 
 	// Keep the currently selected event in view when the list scrolls.
-	startLine := m.scrollOffsetForLines(len(bodyLines), avail)
+	startLine := scrollOffsetForLines(len(bodyLines), avail, selectedStartLine)
 	endLine := min(startLine+avail, len(bodyLines))
 	lines = append(lines, bodyLines[startLine:endLine]...)
 
 	return m.wrapDayPane(strings.Join(lines, "\n"), width, height)
 }
 
-func (m Model) buildDayEventLines(occs []ical.Occurrence, upcoming []agendaEntry, now time.Time, isToday bool, innerWidth int) []string {
+func (m Model) buildDayEventLines(occs []ical.Occurrence, upcoming []agendaEntry, now time.Time, isToday bool, innerWidth int) ([]string, int) {
 	var lines []string
+	selectedStartLine := 0
 
 	if len(occs) == 0 {
 		if isToday {
@@ -83,6 +84,9 @@ func (m Model) buildDayEventLines(occs []ical.Occurrence, upcoming []agendaEntry
 					lines = append(lines, m.theme.AllDayPill.Render("ALL DAY"))
 					hasAllDay = true
 				}
+				if i == m.selectedEvent {
+					selectedStartLine = len(lines)
+				}
 				lines = append(lines, m.renderEventBlock(occ, selected, innerWidth)...)
 				continue
 			}
@@ -96,6 +100,9 @@ func (m Model) buildDayEventLines(occs []ical.Occurrence, upcoming []agendaEntry
 				nowInserted = true
 			}
 
+			if i == m.selectedEvent {
+				selectedStartLine = len(lines)
+			}
 			lines = append(lines, m.renderEventBlock(occ, selected, innerWidth)...)
 			lines = append(lines, "")
 		}
@@ -106,13 +113,18 @@ func (m Model) buildDayEventLines(occs []ical.Occurrence, upcoming []agendaEntry
 	}
 
 	if len(upcoming) > 0 {
-		lines = append(lines, m.renderUpcomingSection(upcoming, len(occs), now, innerWidth)...)
+		upcomingOffset := len(lines)
+		upLines, upSel, found := m.renderUpcomingSection(upcoming, len(occs), now, innerWidth)
+		if found {
+			selectedStartLine = upcomingOffset + upSel
+		}
+		lines = append(lines, upLines...)
 	}
 
-	return lines
+	return lines, selectedStartLine
 }
 
-func (m Model) renderUpcomingSection(upcoming []agendaEntry, baseIndex int, now time.Time, innerWidth int) []string {
+func (m Model) renderUpcomingSection(upcoming []agendaEntry, baseIndex int, now time.Time, innerWidth int) ([]string, int, bool) {
 	label := " Upcoming "
 	ruleLen := max((innerWidth-lipgloss.Width(label))/2, 2)
 	divider := m.theme.Muted.Render(strings.Repeat("─", ruleLen)) +
@@ -121,6 +133,8 @@ func (m Model) renderUpcomingSection(upcoming []agendaEntry, baseIndex int, now 
 
 	lines := []string{divider, ""}
 	var lastDay time.Time
+	selectedStartLine := 0
+	found := false
 
 	for i, entry := range upcoming {
 		if lastDay.IsZero() || !datefmt.SameDay(lastDay, entry.day) {
@@ -128,11 +142,16 @@ func (m Model) renderUpcomingSection(upcoming []agendaEntry, baseIndex int, now 
 			lines = append(lines, dayHdr)
 			lastDay = entry.day
 		}
-		selected := m.focus == paneDay && (baseIndex+i) == m.selectedEvent
+		idx := baseIndex + i
+		selected := m.focus == paneDay && idx == m.selectedEvent
+		if idx == m.selectedEvent {
+			selectedStartLine = len(lines)
+			found = true
+		}
 		lines = append(lines, m.renderEventBlock(entry.occ, selected, innerWidth)...)
 		lines = append(lines, "")
 	}
-	return lines
+	return lines, selectedStartLine, found
 }
 
 func (m Model) renderEventBlock(occ ical.Occurrence, selected bool, innerWidth int) []string {
@@ -239,16 +258,11 @@ func (m Model) wrapDayPane(content string, width, height int) string {
 	return style.Width(width).Height(height).Render(content)
 }
 
-func (m Model) scrollOffsetForLines(totalLines, avail int) int {
-	if totalLines <= avail || m.selectedEvent <= 0 {
+func scrollOffsetForLines(totalLines, avail, selectedLine int) int {
+	if totalLines <= avail || selectedLine < avail/2 {
 		return 0
 	}
-	// Approximate 3 lines per event block to keep focused event visible.
-	estLine := m.selectedEvent * 3
-	if estLine < avail/2 {
-		return 0
-	}
-	offset := estLine - avail/2
+	offset := selectedLine - avail/2
 	maxOffset := max(totalLines-avail, 0)
 	return min(offset, maxOffset)
 }
