@@ -1,6 +1,7 @@
 package ical
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -50,7 +51,7 @@ func ParseReminderDuration(raw string) (time.Duration, bool) {
 			return 0, false
 		}
 		d, ok := parseDurationChunk(timePart, true)
-		if !ok {
+		if !ok || total > time.Duration(math.MaxInt64)-d {
 			return 0, false
 		}
 		total += d
@@ -101,17 +102,21 @@ func parseDurationChunk(chunk string, isTime bool) (time.Duration, bool) {
 		if numBuf.Len() == 0 {
 			return 0, false
 		}
-		val, err := strconv.Atoi(numBuf.String())
-		if err != nil {
+		val, err := strconv.ParseInt(numBuf.String(), 10, 64)
+		if err != nil || val < 0 {
 			return 0, false
 		}
 		numBuf.Reset()
 
 		unit, ok := durationUnit(ch, isTime)
-		if !ok {
+		if !ok || val > math.MaxInt64/int64(unit) {
 			return 0, false
 		}
-		total += time.Duration(val) * unit
+		part := time.Duration(val) * unit
+		if total > time.Duration(math.MaxInt64)-part {
+			return 0, false
+		}
+		total += part
 	}
 
 	return total, numBuf.Len() == 0

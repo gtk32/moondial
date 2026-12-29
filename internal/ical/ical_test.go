@@ -472,3 +472,39 @@ func TestAllDayUntilInclusiveAcrossTimezones(t *testing.T) {
 		})
 	}
 }
+
+func TestParseReminderDurationAndOverflow(t *testing.T) {
+	tests := []struct {
+		raw    string
+		want   time.Duration
+		wantOK bool
+	}{
+		{raw: "PT0S", want: 0, wantOK: true},
+		{raw: "-PT15M", want: -15 * time.Minute, wantOK: true},
+		{raw: "-PT1H30M5S", want: -(time.Hour + 30*time.Minute + 5*time.Second), wantOK: true},
+		{raw: "-P1D", want: -24 * time.Hour, wantOK: true},
+		{raw: "-P2W", want: -14 * 24 * time.Hour, wantOK: true},
+		{raw: "+PT10M", want: 10 * time.Minute, wantOK: true},
+		{raw: "-P1DT2H", want: -(26 * time.Hour), wantOK: true},
+		{raw: "", wantOK: false},
+		{raw: "P", wantOK: false},
+		{raw: "-PT", wantOK: false},
+		{raw: "-P1X", wantOK: false},
+		{raw: "-P99999999999W", wantOK: false},
+		{raw: "-PT999999999999999H", wantOK: false},
+		{raw: "-P15000W15000W", wantOK: false},
+		{raw: "-P15000WT2000000H", wantOK: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.raw, func(t *testing.T) {
+			got, ok := ParseReminderDuration(tc.raw)
+			if ok != tc.wantOK {
+				t.Fatalf("ParseReminderDuration(%q) ok = %v, want %v (dur=%v)", tc.raw, ok, tc.wantOK, got)
+			}
+			if ok && got != tc.want {
+				t.Errorf("ParseReminderDuration(%q) = %v, want %v", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
