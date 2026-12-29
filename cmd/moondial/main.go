@@ -42,13 +42,16 @@ func run() error {
 		return err
 	}
 
-	cacheDir, _ := config.DefaultCacheDir()
+	cacheDir, cacheErr := config.DefaultCacheDir()
 	st, err := store.LoadWithCache(cfg, time.Local, cacheDir)
 	if err != nil {
 		return fmt.Errorf("load calendars: %w", err)
 	}
 
 	if *runNotify {
+		if cacheErr != nil {
+			return fmt.Errorf("resolve cache dir: %w", cacheErr)
+		}
 		formatter, fErr := cfg.Formatter()
 		if fErr != nil {
 			return fErr

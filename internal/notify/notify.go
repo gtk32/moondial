@@ -6,6 +6,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -22,6 +23,8 @@ const (
 	stateFilename         = "notified.json"
 	fireGraceWindow       = 5 * time.Minute
 	stateRetention        = 7 * 24 * time.Hour
+	notifyLookback        = 24 * time.Hour
+	notifyLookahead       = 31 * 24 * time.Hour
 	maxNotifiedStateBytes = 2 * 1024 * 1024 // 2 MiB
 )
 
@@ -66,7 +69,7 @@ func Run(
 	}
 
 	sentMap := loadNotifiedState(cacheDir, now)
-	occs := st.OccurrencesInRange(now.Add(-24*time.Hour), now.Add(48*time.Hour), now.Location(), false)
+	occs := st.OccurrencesInRange(now.Add(-notifyLookback), now.Add(notifyLookahead), now.Location(), false)
 
 	sentCount := 0
 	dirty := false
@@ -94,7 +97,8 @@ func Run(
 		title, body := formatNotification(occ, f)
 		if err := send(ctx, title, body); err != nil {
 			if dirty {
-				saveNotifiedState(cacheDir, sentMap)
+				// Best-effort persist already-delivered notifications before returning send error.
+				_ = saveNotifiedState(cacheDir, sentMap)
 			}
 			return sentCount, err
 		}
@@ -105,7 +109,9 @@ func Run(
 	}
 
 	if dirty {
-		saveNotifiedState(cacheDir, sentMap)
+		if err := saveNotifiedState(cacheDir, sentMap); err != nil {
+			return sentCount, fmt.Errorf("save notification state: %w", err)
+		}
 	}
 	return sentCount, nil
 }
@@ -161,21 +167,23 @@ func loadNotifiedState(cacheDir string, now time.Time) map[string]int64 {
 	return out
 }
 
-func saveNotifiedState(cacheDir string, state map[string]int64) {
+func saveNotifiedState(cacheDir string, state map[string]int64) error {
 	if strings.TrimSpace(cacheDir) == "" {
-		return
+		return errors.New("cache directory is empty")
 	}
 	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
-		return
+		return fmt.Errorf("create cache dir: %w", err)
 	}
 	dst, err := store.SafeJoin(cacheDir, stateFilename)
 	if err != nil {
-		return
+		return fmt.Errorf("resolve state file: %w", err)
 	}
 	data, err := json.Marshal(state)
 	if err != nil {
-		return
+		return fmt.Errorf("encode state: %w", err)
 	}
-
-	_ = store.WriteFileAtomic(filepath.Clean(cacheDir), dst, data)
+	if err := store.WriteFileAtomic(filepath.Clean(cacheDir), dst, data); err != nil {
+		return fmt.Errorf("write state file: %w", err)
+	}
+	return nil
 }

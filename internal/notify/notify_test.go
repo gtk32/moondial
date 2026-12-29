@@ -127,3 +127,39 @@ func TestSaveNotifiedStateDoesNotFollowDanglingTempSymlink(t *testing.T) {
 		t.Fatalf("expected %s to be written safely inside cacheDir: %v", stateFilename, err)
 	}
 }
+
+func TestRunTriggersWeeklyLookaheadAndReturnsStateSaveErrors(t *testing.T) {
+	now := time.Date(2026, time.December, 23, 14, 1, 0, 0, time.UTC)
+	cacheDir := t.TempDir()
+	f, err := datefmt.New(datefmt.PresetNL, "", "", true)
+	if err != nil {
+		t.Fatalf("datefmt.New: %v", err)
+	}
+
+	// Event starts 7 days from now with -P1W reminder -> due at 14:00 (1m ago).
+	st := &store.Store{
+		Calendars: []store.Calendar{{ID: "personal", Name: "Personal"}},
+		Events: []ical.Event{{
+			UID:        "ev-week-ahead",
+			CalendarID: "personal",
+			Summary:    "Flight Check-in",
+			Start:      time.Date(2026, 12, 30, 14, 0, 0, 0, time.UTC),
+			End:        time.Date(2026, 12, 30, 15, 0, 0, 0, time.UTC),
+			Reminder:   "-P1W",
+		}},
+	}
+
+	noop := func(_ context.Context, _, _ string) error { return nil }
+	count, err := Run(context.Background(), st, f, cacheDir, now, noop)
+	if err != nil {
+		t.Fatalf("Run(-P1W) error: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("Run(-P1W) sent = %d, want 1", count)
+	}
+
+	// Empty cacheDir must return an explicit state-save error rather than silently duplicating.
+	if _, err := Run(context.Background(), st, f, "", now, noop); err == nil {
+		t.Fatal("Run(empty cacheDir) expected error, got nil")
+	}
+}
