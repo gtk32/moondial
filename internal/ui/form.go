@@ -57,13 +57,8 @@ func newEventForm(
 ) (*huh.Form, *eventFormData) {
 	cal, _ := resolveDefaultWritableCalendar(defaultCalID, writable)
 
-	// Smart default start: next full hour after now, 1 hour duration.
-	nextHour := now.Truncate(time.Hour).Add(time.Hour)
-	defaultStart := fmt.Sprintf("%02d:00", nextHour.Hour())
-	defaultEnd := fmt.Sprintf("%02d:00", (nextHour.Hour()+1)%24)
-	if nextHour.Hour() == 23 {
-		defaultEnd = "23:59"
-	}
+	// Smart default start: next full hour after now, 1 hour duration (clamped at 23:00–23:59).
+	defaultStart, defaultEnd := defaultEventTimeRange(now)
 
 	data := &eventFormData{
 		CalendarID: cal.ID,
@@ -199,12 +194,7 @@ func newEditEventForm(
 	allDaySpan := 1
 	if ev.AllDay {
 		allDaySpan = calendarDaySpan(ev.Start, ev.End)
-		nextHour := now.Truncate(time.Hour).Add(time.Hour)
-		startTime = fmt.Sprintf("%02d:00", nextHour.Hour())
-		endTime = fmt.Sprintf("%02d:00", (nextHour.Hour()+1)%24)
-		if nextHour.Hour() == 23 {
-			endTime = "23:59"
-		}
+		startTime, endTime = defaultEventTimeRange(now)
 	}
 
 	repeatVal := ""
@@ -369,6 +359,14 @@ func buildEventFromForm(data *eventFormData, base time.Time, f datefmt.Formatter
 	}
 
 	return ev, nil
+}
+
+func defaultEventTimeRange(now time.Time) (string, string) {
+	if now.Hour() >= 22 {
+		return "23:00", "23:59"
+	}
+	startHour := now.Hour() + 1
+	return fmt.Sprintf("%02d:00", startHour), fmt.Sprintf("%02d:00", startHour+1)
 }
 
 func validateHHMM(s string) error {

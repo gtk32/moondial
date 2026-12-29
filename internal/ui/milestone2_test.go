@@ -340,3 +340,28 @@ func TestQuickAddPreviewMatchesActiveEventDayInListView(t *testing.T) {
 		t.Errorf("expected Quick-Add event 'Coffee' on Dec 26, got %+v", dec26)
 	}
 }
+
+func TestDefaultEventTimeRangeLateNight(t *testing.T) {
+	tests := []struct {
+		hour      int
+		min       int
+		wantStart string
+		wantEnd   string
+	}{
+		{hour: 0, min: 15, wantStart: "01:00", wantEnd: "02:00"},
+		{hour: 16, min: 43, wantStart: "17:00", wantEnd: "18:00"},
+		{hour: 21, min: 30, wantStart: "22:00", wantEnd: "23:00"},
+		{hour: 22, min: 15, wantStart: "23:00", wantEnd: "23:59"},
+		{hour: 23, min: 15, wantStart: "23:00", wantEnd: "23:59"},
+		{hour: 23, min: 59, wantStart: "23:00", wantEnd: "23:59"},
+	}
+
+	for _, tc := range tests {
+		now := time.Date(2026, 12, 23, tc.hour, tc.min, 0, 0, time.UTC)
+		gotStart, gotEnd := defaultEventTimeRange(now)
+		if gotStart != tc.wantStart || gotEnd != tc.wantEnd {
+			t.Errorf("defaultEventTimeRange(%02d:%02d) = (%q, %q), want (%q, %q)",
+				tc.hour, tc.min, gotStart, gotEnd, tc.wantStart, tc.wantEnd)
+		}
+	}
+}
