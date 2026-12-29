@@ -16,3 +16,5 @@ coverage.html
 
 # Local QA / audit prompts (keep out of repo)
 docs/QA_SECURITY_AUDIT_PROMPT.md
+docs/QA_SECURITY_AUDIT_REPORT.md
+docs/STARTUP_PERFORMANCE_PROPOSAL.md

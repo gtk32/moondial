@@ -11,6 +11,7 @@ A fast, keyboard-driven terminal calendar written in Go with the [Charm v2](http
 - Minimal (one single static Go binary)
 - Live search events 🔍
 - Emoji support 😄
+- Works on both **Linux** 🐧 and **MacOS** 🍎
 
 ## Dependencies
 
@@ -18,8 +19,8 @@ A fast, keyboard-driven terminal calendar written in Go with the [Charm v2](http
 
 - `Go 1.27.5+` *(building from source)*
 - A Truecolor (24-bit) terminal such as `kitty`, `alacritty`, `ghostty`, etc.
-- A [Nerd Font](https://www.nerdfonts.com/)
-- `tzdata` — system timezone data, shipped on Linux and macOS
+- A [Nerd Font](https://www.nerdfonts.com/).
+- `tzdata` — system timezone data, shipped on Linux and macOS.
 
 **Optional:**
 
