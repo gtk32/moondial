@@ -1231,7 +1231,7 @@ func (m Model) now() time.Time {
 }
 
 func (m *Model) setToast(msg string, isErr bool) tea.Cmd {
-	m.toast = msg
+	m.toast = ical.SanitizeText(msg, false)
 	m.toastErr = isErr
 	m.toastSeq++
 	seq := m.toastSeq

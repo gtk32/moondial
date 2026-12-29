@@ -6,6 +6,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,9 +20,18 @@ import (
 )
 
 const (
-	stateFilename   = "notified.json"
-	fireGraceWindow = 5 * time.Minute
-	stateRetention  = 7 * 24 * time.Hour
+	stateFilename         = "notified.json"
+	fireGraceWindow       = 5 * time.Minute
+	stateRetention        = 7 * 24 * time.Hour
+	notifyLookback        = 24 * time.Hour
+	notifyLookahead       = 31 * 24 * time.Hour
+	maxNotifiedStateBytes = 2 * 1024 * 1024 // 2 MiB
+)
+
+var pangoEscaper = strings.NewReplacer(
+	"&", "&amp;",
+	"<", "&lt;",
+	">", "&gt;",
 )
 
 // Sender delivers a desktop notification with a title and body.
@@ -65,7 +75,7 @@ func Run(
 	}
 
 	sentMap := loadNotifiedState(cacheDir, now)
-	occs := st.OccurrencesInRange(now.Add(-24*time.Hour), now.Add(48*time.Hour), now.Location(), false)
+	occs := st.OccurrencesInRange(now.Add(-notifyLookback), now.Add(notifyLookahead), now.Location(), false)
 
 	sentCount := 0
 	dirty := false
@@ -93,7 +103,8 @@ func Run(
 		title, body := formatNotification(occ, f)
 		if err := send(ctx, title, body); err != nil {
 			if dirty {
-				saveNotifiedState(cacheDir, sentMap)
+				// Best-effort persist already-delivered notifications before returning send error.
+				_ = saveNotifiedState(cacheDir, sentMap)
 			}
 			return sentCount, err
 		}
@@ -104,7 +115,9 @@ func Run(
 	}
 
 	if dirty {
-		saveNotifiedState(cacheDir, sentMap)
+		if err := saveNotifiedState(cacheDir, sentMap); err != nil {
+			return sentCount, fmt.Errorf("save notification state: %w", err)
+		}
 	}
 	return sentCount, nil
 }
@@ -124,7 +137,7 @@ func formatNotification(occ ical.Occurrence, f datefmt.Formatter) (string, strin
 	if loc := strings.TrimSpace(occ.Location); loc != "" {
 		parts = append(parts, loc)
 	}
-	return title, strings.Join(parts, " · ")
+	return title, pangoEscaper.Replace(strings.Join(parts, " · "))
 }
 
 func dedupKey(occ ical.Occurrence) string {
@@ -141,7 +154,7 @@ func loadNotifiedState(cacheDir string, now time.Time) map[string]int64 {
 	if err != nil {
 		return out
 	}
-	data, err := os.ReadFile(path) // #nosec G304 -- SafeJoin verified inside cacheDir
+	data, err := store.ReadFileBounded(cacheDir, path, maxNotifiedStateBytes)
 	if err != nil {
 		return out
 	}
@@ -160,27 +173,23 @@ func loadNotifiedState(cacheDir string, now time.Time) map[string]int64 {
 	return out
 }
 
-func saveNotifiedState(cacheDir string, state map[string]int64) {
+func saveNotifiedState(cacheDir string, state map[string]int64) error {
 	if strings.TrimSpace(cacheDir) == "" {
-		return
+		return errors.New("cache directory is empty")
 	}
 	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
-		return
+		return fmt.Errorf("create cache dir: %w", err)
 	}
 	dst, err := store.SafeJoin(cacheDir, stateFilename)
 	if err != nil {
-		return
+		return fmt.Errorf("resolve state file: %w", err)
 	}
 	data, err := json.Marshal(state)
 	if err != nil {
-		return
+		return fmt.Errorf("encode state: %w", err)
 	}
-
-	tmp := filepath.Join(filepath.Clean(cacheDir), ".tmp-notified")
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return
+	if err := store.WriteFileAtomic(filepath.Clean(cacheDir), dst, data); err != nil {
+		return fmt.Errorf("write state file: %w", err)
 	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-	}
+	return nil
 }

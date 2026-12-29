@@ -140,3 +140,63 @@ func TestLoadWithCacheBuildsAndReusesIndex(t *testing.T) {
 		t.Fatalf("unexpected cached event or tz: %+v", st2.Events)
 	}
 }
+
+func TestLoadWithCacheInvalidatesOnFallbackTimezoneChange(t *testing.T) {
+	root := t.TempDir()
+	calDir := filepath.Join(root, "personal")
+	cacheDir := t.TempDir()
+
+	if err := os.MkdirAll(calDir, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	// Floating time (no Z, no TZID): must always interpret as 09:00 in the active local timezone.
+	icsBody := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"BEGIN:VEVENT",
+		"UID:floating-1",
+		"DTSTART:20261223T090000",
+		"DTEND:20261223T100000",
+		"SUMMARY:Morning Coffee",
+		"END:VEVENT",
+		"END:VCALENDAR",
+		"",
+	}, "\r\n")
+	if err := os.WriteFile(filepath.Join(calDir, "floating.ics"), []byte(icsBody), 0o600); err != nil {
+		t.Fatalf("write ics: %v", err)
+	}
+
+	cfg := config.Config{
+		CalendarsDir: root,
+		Calendars: []config.CalendarConfig{
+			{ID: "personal", Name: "Personal", Path: calDir, Color: "#ff5189"},
+		},
+	}
+
+	// Cold load in UTC -> 09:00 UTC.
+	stUTC, err := LoadWithCache(cfg, time.UTC, cacheDir)
+	if err != nil {
+		t.Fatalf("LoadWithCache(UTC): %v", err)
+	}
+	if len(stUTC.Events) != 1 || stUTC.Events[0].Start.Hour() != 9 {
+		t.Fatalf("UTC load = %+v, want 09:00", stUTC.Events)
+	}
+
+	// Warm load in Europe/Amsterdam -> cache must invalidate and re-parse as 09:00 CET (not 10:00 CET).
+	amsterdam, err := time.LoadLocation("Europe/Amsterdam")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	stAMS, err := LoadWithCache(cfg, amsterdam, cacheDir)
+	if err != nil {
+		t.Fatalf("LoadWithCache(Amsterdam): %v", err)
+	}
+	if len(stAMS.Events) != 1 {
+		t.Fatalf("len(Events) = %d, want 1", len(stAMS.Events))
+	}
+	got := stAMS.Events[0].Start
+	if got.Location().String() != "Europe/Amsterdam" || got.Hour() != 9 {
+		t.Errorf("Amsterdam load Start = %v (loc=%s), want 09:00 Europe/Amsterdam", got, got.Location())
+	}
+}

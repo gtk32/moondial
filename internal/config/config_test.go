@@ -217,3 +217,31 @@ func TestLoadExampleConfigFileIsValid(t *testing.T) {
 		t.Errorf("unexpected parsed example config: %+v", cfg)
 	}
 }
+
+func TestXDGDirIgnoresRelativePaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	// Relative XDG_CACHE_HOME must be ignored per XDG Base Directory Specification.
+	t.Setenv("XDG_CACHE_HOME", "relative/cache")
+	gotRel, err := DefaultCacheDir()
+	if err != nil {
+		t.Fatalf("DefaultCacheDir(relative) error: %v", err)
+	}
+	wantFallback := filepath.Join(home, ".cache", "moondial")
+	if gotRel != wantFallback {
+		t.Errorf("DefaultCacheDir(relative) = %q, want %q", gotRel, wantFallback)
+	}
+
+	// Absolute XDG_CACHE_HOME must be honored.
+	absCache := filepath.Join(home, "custom-cache")
+	t.Setenv("XDG_CACHE_HOME", absCache)
+	gotAbs, err := DefaultCacheDir()
+	if err != nil {
+		t.Fatalf("DefaultCacheDir(abs) error: %v", err)
+	}
+	wantAbs := filepath.Join(absCache, "moondial")
+	if gotAbs != wantAbs {
+		t.Errorf("DefaultCacheDir(abs) = %q, want %q", gotAbs, wantAbs)
+	}
+}

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,6 +55,51 @@ func TestVerifyInsideDirRejectsSymlinkEscape(t *testing.T) {
 
 	if err := VerifyInsideDir(calDir, linkPath); err == nil {
 		t.Fatal("VerifyInsideDir() allowed symlink escape, expected error")
+	}
+}
+
+func TestVerifyInsideDirRejectsDanglingSymlink(t *testing.T) {
+	calDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	danglingTarget := filepath.Join(outsideDir, "nonexistent.ics")
+	linkPath := filepath.Join(calDir, "dangling.ics")
+	if err := os.Symlink(danglingTarget, linkPath); err != nil {
+		t.Fatalf("create dangling symlink: %v", err)
+	}
+
+	if err := VerifyInsideDir(calDir, linkPath); err == nil {
+		t.Fatal("VerifyInsideDir() allowed dangling symlink, expected error")
+	}
+}
+
+func TestReadFileBoundedRejectsOversizedAndSymlinkEscape(t *testing.T) {
+	baseDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	okPath := filepath.Join(baseDir, "small.bin")
+	if err := os.WriteFile(okPath, []byte("hello"), 0o600); err != nil {
+		t.Fatalf("write small file: %v", err)
+	}
+	got, err := ReadFileBounded(baseDir, okPath, 5)
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("ReadFileBounded(exact limit) = (%q, %v), want (%q, nil)", got, err, "hello")
+	}
+
+	if _, err := ReadFileBounded(baseDir, okPath, 4); err == nil {
+		t.Fatal("ReadFileBounded(oversized) expected error, got nil")
+	}
+
+	outsideFile := filepath.Join(outsideDir, "secret.bin")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	linkPath := filepath.Join(baseDir, "escape.bin")
+	if err := os.Symlink(outsideFile, linkPath); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if _, err := ReadFileBounded(baseDir, linkPath, 1024); err == nil {
+		t.Fatal("ReadFileBounded(symlink escape) expected error, got nil")
 	}
 }
 
@@ -176,5 +222,61 @@ func TestDiscoverAndLoadVdirCalendars(t *testing.T) {
 	occsAfterHide := st.OccurrencesOnDay(day, time.UTC)
 	if len(occsAfterHide) != 1 || occsAfterHide[0].UID != "p-1" || occsAfterHide[0].Overlaps {
 		t.Errorf("unexpected occurrences after hiding work: %+v", occsAfterHide)
+	}
+}
+
+func TestClassifySyncErrorSanitizesTerminalEscapes(t *testing.T) {
+	osc52 := "\x1b]52;c;cHduZWQ=\x07"
+	rawErr := errors.New("exit status 1")
+	output := "remote: \x1b[31mHTTP 500\x1b[0m " + osc52 + "boom\n\x1b[0m\n"
+
+	got := ClassifySyncError(rawErr, output, false)
+	if got == nil {
+		t.Fatal("ClassifySyncError() returned nil")
+	}
+	msg := got.Error()
+	if strings.Contains(msg, "\x1b") || strings.Contains(msg, "\x07") {
+		t.Errorf("ClassifySyncError() leaked escape sequence: %q", msg)
+	}
+	if !strings.Contains(msg, "HTTP 500 boom") {
+		t.Errorf("ClassifySyncError() = %q, want sanitized error line", msg)
+	}
+}
+
+func TestBuildCalendarFromConfigSanitizesNameAndIcon(t *testing.T) {
+	dir := t.TempDir()
+	cal := buildCalendarFromConfig(config.CalendarConfig{
+		ID:   "personal",
+		Name: "\x1b]52;c;cHdu\x07Per\u202esonal",
+		Icon: "\x1b[31m󰋜\x1b[0m",
+		Path: dir,
+	}, 0)
+
+	if cal.Name != "Personal" {
+		t.Errorf("cal.Name = %q, want %q", cal.Name, "Personal")
+	}
+	if cal.Icon != "󰋜" {
+		t.Errorf("cal.Icon = %q, want %q", cal.Icon, "󰋜")
+	}
+}
+
+func TestLimitedTailBufferBoundsMemoryAndKeepsTail(t *testing.T) {
+	b := &limitedTailBuffer{limit: 10}
+	for _, chunk := range []string{"123456", "7890", "ABCDEF"} {
+		n, err := b.Write([]byte(chunk))
+		if err != nil || n != len(chunk) {
+			t.Fatalf("Write(%q) = (%d, %v), want (%d, nil)", chunk, n, err, len(chunk))
+		}
+	}
+	if got := b.String(); got != "7890ABCDEF" {
+		t.Errorf("limitedTailBuffer = %q, want %q", got, "7890ABCDEF")
+	}
+
+	// Single write larger than limit keeps only the trailing limit bytes.
+	if _, err := b.Write([]byte("0123456789final-err!")); err != nil {
+		t.Fatalf("Write(large): %v", err)
+	}
+	if got := b.String(); got != "final-err!" {
+		t.Errorf("limitedTailBuffer(large) = %q, want %q", got, "final-err!")
 	}
 }

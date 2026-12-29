@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -45,6 +46,7 @@ func FormatICS(ev Event, now time.Time) ([]byte, error) {
 		"BEGIN:VEVENT",
 		"UID:" + ev.UID,
 		"DTSTAMP:" + now.UTC().Format("20060102T150405Z"),
+		"SEQUENCE:" + strconv.Itoa(max(ev.Sequence, 0)),
 	}
 
 	dtStartLine, dtEndLine := formatStartEndLines(start, end, ev.AllDay)
@@ -59,6 +61,11 @@ func FormatICS(ev Event, now time.Time) ([]byte, error) {
 	}
 	if rule := strings.TrimSpace(ev.RRule); rule != "" {
 		lines = append(lines, "RRULE:"+rule)
+	}
+	for _, extra := range ev.ExtraProps {
+		if trimmed := strings.TrimSpace(extra); trimmed != "" {
+			lines = append(lines, trimmed)
+		}
 	}
 	if rem := strings.TrimSpace(ev.Reminder); rem != "" {
 		lines = append(lines,
@@ -107,6 +114,14 @@ func validateWritableEvent(ev Event) error {
 		}
 		if _, ok := ParseReminderDuration(rem); !ok {
 			return fmt.Errorf("invalid reminder trigger %q", rem)
+		}
+	}
+	for _, extra := range ev.ExtraProps {
+		if containsControlChar(extra) {
+			return errors.New("extra property must not contain control characters")
+		}
+		if !strings.Contains(extra, ":") {
+			return fmt.Errorf("invalid extra property %q: missing colon", extra)
 		}
 	}
 	return nil

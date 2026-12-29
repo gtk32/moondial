@@ -23,6 +23,8 @@ type Event struct {
 	ExDates      []time.Time
 	RecurrenceID *time.Time
 	Status       string
+	Sequence     int
+	ExtraProps   []string
 	Protected    bool
 	HasAttendee  bool
 	HasOrganizer bool

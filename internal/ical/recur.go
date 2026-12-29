@@ -10,6 +10,18 @@ import (
 	"github.com/teambition/rrule-go"
 )
 
+const (
+	// maxRRuleSteps caps total RRULE iterator steps per event to prevent CPU
+	// hangs from pathological rules (e.g. ancient DTSTART with FREQ=HOURLY or
+	// BYSECOND/BYMINUTE amplification) while still supporting century-old
+	// YEARLY birthdays and multi-decade DAILY series.
+	maxRRuleSteps = 50_000
+
+	// maxOccurrencesPerEvent caps concrete occurrences emitted per event in a
+	// single Expand call to prevent OOM while covering multi-year daily windows.
+	maxOccurrencesPerEvent = 1_500
+)
+
 type uidKey struct {
 	calendarID string
 	uid        string
@@ -67,7 +79,7 @@ func Expand(events []Event, rangeStart, rangeEnd time.Time, loc *time.Location) 
 
 // DescribeRRule produces a concise English recurrence summary for the event detail modal.
 func DescribeRRule(raw string) string {
-	clean := strings.TrimSpace(raw)
+	clean := SanitizeText(raw, false)
 	if clean == "" {
 		return ""
 	}
@@ -138,18 +150,18 @@ func expandMaster(ev *Event, overridden []time.Time, rangeStart, rangeEnd time.T
 
 func expandRecurring(ev *Event, overridden []time.Time, rangeStart, rangeEnd time.Time, loc *time.Location) []Occurrence {
 	opt, err := rrule.StrToROption(ev.RRule)
-	if err != nil {
-		// Fall back to emitting the base instance if the RRULE is malformed.
-		occStart, occEnd := normalizeBounds(ev.Start, ev.End, ev.AllDay, loc)
-		if !intersectsRange(occStart, occEnd, rangeStart, rangeEnd) {
-			return nil
-		}
-		return []Occurrence{buildOccurrence(ev, occStart, occEnd, true)}
+	if err != nil || isSubHourlyFreq(opt.Freq) {
+		// Fall back to emitting the base instance if the RRULE is malformed or sub-hourly.
+		return fallbackBaseOccurrence(ev, rangeStart, rangeEnd, loc)
 	}
 
 	opt.Dtstart = ev.Start
-	if !opt.Until.IsZero() && opt.Until.Location() == time.UTC && ev.Start.Location() != time.UTC {
-		opt.Until = opt.Until.In(ev.Start.Location())
+	if !opt.Until.IsZero() {
+		if ev.AllDay {
+			opt.Until = time.Date(opt.Until.Year(), opt.Until.Month(), opt.Until.Day(), 23, 59, 59, 0, ev.Start.Location())
+		} else if opt.Until.Location() == time.UTC && ev.Start.Location() != time.UTC {
+			opt.Until = opt.Until.In(ev.Start.Location())
+		}
 	}
 
 	rule, err := rrule.NewRRule(*opt)
@@ -178,10 +190,17 @@ func expandRecurring(ev *Event, overridden []time.Time, rangeStart, rangeEnd tim
 	searchStart := rangeStart.In(ev.Start.Location()).Add(-pad)
 	searchEnd := rangeEnd.In(ev.Start.Location())
 
-	instances := rule.Between(searchStart, searchEnd, true)
-	out := make([]Occurrence, 0, len(instances))
+	next := rule.Iterator()
+	var out []Occurrence
 
-	for _, instStart := range instances {
+	for range maxRRuleSteps {
+		instStart, ok := next()
+		if !ok || instStart.After(searchEnd) {
+			break
+		}
+		if instStart.Before(searchStart) {
+			continue
+		}
 		if isExcluded(instStart, ev.AllDay, ev.ExDates) || isExcluded(instStart, ev.AllDay, overridden) {
 			continue
 		}
@@ -198,9 +217,24 @@ func expandRecurring(ev *Event, overridden []time.Time, rangeStart, rangeEnd tim
 			continue
 		}
 		out = append(out, buildOccurrence(ev, occStart, occEnd, true))
+		if len(out) >= maxOccurrencesPerEvent {
+			break
+		}
 	}
 
 	return out
+}
+
+func isSubHourlyFreq(f rrule.Frequency) bool {
+	return f == rrule.SECONDLY || f == rrule.MINUTELY
+}
+
+func fallbackBaseOccurrence(ev *Event, rangeStart, rangeEnd time.Time, loc *time.Location) []Occurrence {
+	occStart, occEnd := normalizeBounds(ev.Start, ev.End, ev.AllDay, loc)
+	if !intersectsRange(occStart, occEnd, rangeStart, rangeEnd) {
+		return nil
+	}
+	return []Occurrence{buildOccurrence(ev, occStart, occEnd, true)}
 }
 
 func normalizeBounds(start, end time.Time, allDay bool, loc *time.Location) (time.Time, time.Time) {

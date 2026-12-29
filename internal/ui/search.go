@@ -35,6 +35,7 @@ func (m *Model) refreshSearchResults() {
 
 	occs := m.store.OccurrencesInRange(rangeStart, rangeEnd, m.loc, false)
 	seen := make(map[string]struct{})
+	pastRecurring := make(map[string]ical.Occurrence)
 
 	for _, occ := range occs {
 		if _, skip := hidden[occ.CalendarID]; skip {
@@ -44,17 +45,23 @@ func (m *Model) refreshSearchResults() {
 			continue
 		}
 		// Deduplicate recurring series to avoid flooding results with 100 identical lines;
-		// keep the earliest upcoming (or first matching) occurrence per UID.
+		// prefer the earliest upcoming occurrence, falling back to the latest past occurrence.
 		if occ.Recurring && occ.UID != "" {
-			if _, exists := seen[occ.CalendarID+":"+occ.UID]; exists {
+			key := occ.CalendarID + ":" + occ.UID
+			if _, exists := seen[key]; exists {
 				continue
 			}
-			// Prefer upcoming occurrences when available.
 			if occ.End.Before(now) {
+				pastRecurring[key] = occ
 				continue
 			}
-			seen[occ.CalendarID+":"+occ.UID] = struct{}{}
+			seen[key] = struct{}{}
+			delete(pastRecurring, key)
 		}
+		m.searchResults = append(m.searchResults, occ)
+	}
+
+	for _, occ := range pastRecurring {
 		m.searchResults = append(m.searchResults, occ)
 	}
 

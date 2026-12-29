@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/gob"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,13 +17,15 @@ import (
 )
 
 const (
-	indexCacheVersion  = 1
+	indexCacheVersion  = 2
 	indexCacheFilename = "index.gob"
+	maxIndexCacheBytes = 32 * 1024 * 1024 // 32 MiB
 )
 
 type indexCacheFile struct {
-	Version int
-	Entries map[string]cachedICSFile
+	Version    int
+	FallbackTZ string
+	Entries    map[string]cachedICSFile
 }
 
 type cachedICSFile struct {
@@ -54,7 +57,8 @@ func LoadWithCache(cfg config.Config, loc *time.Location, cacheDir string) (*Sto
 	}
 
 	st := &Store{Calendars: calendars}
-	prevEntries := readIndexCache(cacheDir)
+	tzKey := locationCacheKey(loc)
+	prevEntries := readIndexCache(cacheDir, tzKey)
 	nextEntries := make(map[string]cachedICSFile)
 
 	type parseJob struct {
@@ -184,7 +188,7 @@ func LoadWithCache(cfg config.Config, loc *time.Location, cacheDir string) (*Sto
 	sortWarnings(st.Warnings)
 
 	// Persist refreshed index best-effort (never fail calendar loading on cache IO).
-	writeIndexCache(cacheDir, nextEntries)
+	writeIndexCache(cacheDir, tzKey, nextEntries)
 	return st, nil
 }
 
@@ -217,12 +221,12 @@ func hydrateCachedEvents(cached []cachedEvent, calID, icsPath string, fallback *
 	return out
 }
 
-func readIndexCache(cacheDir string) map[string]cachedICSFile {
+func readIndexCache(cacheDir, tzKey string) map[string]cachedICSFile {
 	cachePath, err := SafeJoin(cacheDir, indexCacheFilename)
 	if err != nil {
 		return nil
 	}
-	data, err := os.ReadFile(cachePath) // #nosec G304 -- SafeJoin verified inside cacheDir
+	data, err := ReadFileBounded(cacheDir, cachePath, maxIndexCacheBytes)
 	if err != nil {
 		return nil
 	}
@@ -231,13 +235,13 @@ func readIndexCache(cacheDir string) map[string]cachedICSFile {
 	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&cf); err != nil {
 		return nil
 	}
-	if cf.Version != indexCacheVersion || cf.Entries == nil {
+	if cf.Version != indexCacheVersion || cf.FallbackTZ != tzKey || cf.Entries == nil {
 		return nil
 	}
 	return cf.Entries
 }
 
-func writeIndexCache(cacheDir string, entries map[string]cachedICSFile) {
+func writeIndexCache(cacheDir, tzKey string, entries map[string]cachedICSFile) {
 	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
 		return
 	}
@@ -248,11 +252,27 @@ func writeIndexCache(cacheDir string, entries map[string]cachedICSFile) {
 
 	var buf bytes.Buffer
 	cf := indexCacheFile{
-		Version: indexCacheVersion,
-		Entries: entries,
+		Version:    indexCacheVersion,
+		FallbackTZ: tzKey,
+		Entries:    entries,
 	}
 	if err := gob.NewEncoder(&buf).Encode(cf); err != nil {
 		return
 	}
-	_ = writeFileAtomic(filepath.Clean(cacheDir), cachePath, buf.Bytes())
+	_ = WriteFileAtomic(filepath.Clean(cacheDir), cachePath, buf.Bytes())
+}
+
+func locationCacheKey(loc *time.Location) string {
+	name := loc.String()
+	if name != "Local" {
+		return name
+	}
+	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" {
+		return "Local:" + tz
+	}
+	if target, err := filepath.EvalSymlinks("/etc/localtime"); err == nil {
+		return "Local:" + target
+	}
+	zone, offset := time.Now().In(loc).Zone()
+	return fmt.Sprintf("Local:%s:%d", zone, offset)
 }

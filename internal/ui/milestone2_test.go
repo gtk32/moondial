@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -205,5 +207,195 @@ func TestBuildEventFromForm(t *testing.T) {
 	}
 	if !allDayEv.AllDay || allDayEv.Start.Day() != 25 || allDayEv.End.Day() != 26 {
 		t.Errorf("unexpected all-day event: %+v", allDayEv)
+	}
+}
+
+func TestDetailAndToastBlockTerminalEscapeInjection(t *testing.T) {
+	m, _, _ := newDiskBackedTestModel(t)
+	osc52 := "\x1b]52;c;cHduZWQ=\x07"
+
+	// 1. Detail modal with unsanitized RRule must not emit OSC 52 sequences.
+	m.store.Events = append(m.store.Events, ical.Event{
+		UID:        "evil-1",
+		CalendarID: "personal",
+		Summary:    "Invite",
+		Start:      time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC),
+		End:        time.Date(2026, 12, 23, 11, 0, 0, 0, time.UTC),
+		RRule:      "X-EVIL=" + osc52 + "RAW",
+	})
+	m.refreshCaches()
+
+	m, _ = updateModel(t, m, keyPress("enter"))
+	if m.mode != modeDetail {
+		t.Fatalf("mode = %v, want modeDetail", m.mode)
+	}
+	if strings.Contains(m.View().Content, "]52;c;") || strings.Contains(m.View().Content, "\x07") {
+		t.Errorf("detail view leaked OSC 52 sequence")
+	}
+
+	// 2. Sync failure toast with OSC 52 must be sanitized before rendering.
+	m, _ = updateModel(t, m, keyPress("esc"))
+	m, _ = updateModel(t, m, syncDoneMsg{
+		res: store.SyncResult{Err: errors.New("remote: " + osc52 + "failed")},
+	})
+	if strings.Contains(m.toast, "\x1b") || strings.Contains(m.toast, "\x07") {
+		t.Errorf("m.toast leaked escape sequence: %q", m.toast)
+	}
+	if strings.Contains(m.View().Content, "]52;c;") || strings.Contains(m.View().Content, "\x07") {
+		t.Errorf("footer toast view leaked OSC 52 sequence")
+	}
+}
+
+func TestEditMultiDayAllDayPreservesSpan(t *testing.T) {
+	m, _, _ := newDiskBackedTestModel(t)
+	now := m.now()
+
+	orig := ical.Event{
+		UID:        "vacation-5d",
+		CalendarID: "personal",
+		Summary:    "Winter Vacation",
+		Start:      time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC),
+		End:        time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC),
+		AllDay:     true,
+	}
+
+	_, data := newEditEventForm(orig, now, m.formatter, m.theme, 100)
+	if data.AllDaySpanDays != 5 {
+		t.Fatalf("AllDaySpanDays = %d, want 5", data.AllDaySpanDays)
+	}
+
+	// Edit title only -> must keep 5-day span (Dec 23..28).
+	data.Title = "Winter Vacation Updated"
+	edited, err := buildEventFromForm(data, now, m.formatter)
+	if err != nil {
+		t.Fatalf("buildEventFromForm(title edit) error: %v", err)
+	}
+	wantEnd := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	if !edited.End.Equal(wantEnd) {
+		t.Errorf("edited.End = %v, want %v", edited.End, wantEnd)
+	}
+
+	// Shift start date forward by 1 day -> entire 5-day span shifts to Dec 24..29.
+	data.Date = "24-12-2026"
+	shifted, err := buildEventFromForm(data, now, m.formatter)
+	if err != nil {
+		t.Fatalf("buildEventFromForm(date shift) error: %v", err)
+	}
+	wantShiftedEnd := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	if !shifted.End.Equal(wantShiftedEnd) {
+		t.Errorf("shifted.End = %v, want %v", shifted.End, wantShiftedEnd)
+	}
+}
+
+func TestQuickAddPreviewMatchesActiveEventDayInListView(t *testing.T) {
+	m, _, _ := newDiskBackedTestModel(t)
+	m.width = 140
+	m.height = 40
+
+	// Seed two events: Dec 23 (selectedDay) and Dec 26.
+	m.store.Events = append(m.store.Events,
+		ical.Event{
+			UID:        "ev-23",
+			CalendarID: "personal",
+			Summary:    "Today Event",
+			Start:      time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC),
+			End:        time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC),
+		},
+		ical.Event{
+			UID:        "ev-26",
+			CalendarID: "personal",
+			Summary:    "Later Event",
+			Start:      time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC),
+			End:        time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC),
+		},
+	)
+	m.refreshCaches()
+
+	// Switch to List view ('3') and move cursor down onto Dec 26 event.
+	m, _ = updateModel(t, m, keyPress("3"))
+	m, _ = updateModel(t, m, keyPress("j"))
+	if m.activeEventDay().Day() != 26 {
+		t.Fatalf("activeEventDay().Day() = %d, want 26", m.activeEventDay().Day())
+	}
+
+	// Open Quick-Add and type a new event; preview must show Dec 26 ("26-12-2026").
+	m, _ = updateModel(t, m, keyPress("A"))
+	for _, ch := range "14:00-15:00 Coffee" {
+		m, _ = updateModel(t, m, keyPress(string(ch)))
+	}
+	view := m.View().Content
+	if !strings.Contains(view, "26-12-2026") {
+		t.Errorf("Quick-Add preview missing active target date 26-12-2026:\n%s", view)
+	}
+
+	// Press Enter -> saved event must land on Dec 26 matching the preview.
+	m, _ = updateModel(t, m, keyPress("enter"))
+	dec26 := m.store.OccurrencesOnDay(time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC), time.UTC)
+	found := false
+	for _, occ := range dec26 {
+		if occ.Summary == "Coffee" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("expected Quick-Add event 'Coffee' on Dec 26, got %+v", dec26)
+	}
+}
+
+func TestDefaultEventTimeRangeLateNight(t *testing.T) {
+	tests := []struct {
+		hour      int
+		min       int
+		wantStart string
+		wantEnd   string
+	}{
+		{hour: 0, min: 15, wantStart: "01:00", wantEnd: "02:00"},
+		{hour: 16, min: 43, wantStart: "17:00", wantEnd: "18:00"},
+		{hour: 21, min: 30, wantStart: "22:00", wantEnd: "23:00"},
+		{hour: 22, min: 15, wantStart: "23:00", wantEnd: "23:59"},
+		{hour: 23, min: 15, wantStart: "23:00", wantEnd: "23:59"},
+		{hour: 23, min: 59, wantStart: "23:00", wantEnd: "23:59"},
+	}
+
+	for _, tc := range tests {
+		now := time.Date(2026, 12, 23, tc.hour, tc.min, 0, 0, time.UTC)
+		gotStart, gotEnd := defaultEventTimeRange(now)
+		if gotStart != tc.wantStart || gotEnd != tc.wantEnd {
+			t.Errorf("defaultEventTimeRange(%02d:%02d) = (%q, %q), want (%q, %q)",
+				tc.hour, tc.min, gotStart, gotEnd, tc.wantStart, tc.wantEnd)
+		}
+	}
+}
+
+func TestValidateHHMMAndInteractiveSyncCmd(t *testing.T) {
+	if err := validateHHMM("09:30"); err != nil {
+		t.Errorf("validateHHMM(09:30) unexpected error: %v", err)
+	}
+	if err := validateHHMM("25:99"); err == nil {
+		t.Error("validateHHMM(25:99) expected error, got nil")
+	}
+
+	// cappedBuffer truncates cleanly at limit without error.
+	cb := cappedBuffer{limit: 5}
+	n, err := cb.Write([]byte("hello world"))
+	if err != nil || n != 11 {
+		t.Fatalf("cappedBuffer.Write = (%d, %v), want (11, nil)", n, err)
+	}
+	if got := cb.buf.String(); got != "hello" {
+		t.Errorf("cappedBuffer content = %q, want %q", got, "hello")
+	}
+
+	// interactiveSyncCmd wires stdin/stdout/stderr and captures stderr output.
+	var stdout, stderr bytes.Buffer
+	syncCmd := newInteractiveSyncCmd(exec.Command("ls", "/nonexistent-moondial-test-path-xyz"))
+	syncCmd.SetStdin(strings.NewReader(""))
+	syncCmd.SetStdout(&stdout)
+	syncCmd.SetStderr(&stderr)
+	if err := syncCmd.Run(); err == nil {
+		t.Fatal("expected non-zero exit from ls on nonexistent path")
+	}
+	if syncCmd.CapturedStderr() == "" || stderr.Len() == 0 {
+		t.Errorf("expected stderr to be both captured (%q) and teed (%q)", syncCmd.CapturedStderr(), stderr.String())
 	}
 }

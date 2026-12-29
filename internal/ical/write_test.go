@@ -168,6 +168,10 @@ func TestFormatICSInjectionPreventionAndValidation(t *testing.T) {
 			name: "CRLF in RRULE",
 			ev:   Event{UID: "u1", Summary: "Test", Start: now, RRule: "FREQ=DAILY\r\nATTENDEE:x"},
 		},
+		{
+			name: "CRLF in ExtraProps",
+			ev:   Event{UID: "u1", Summary: "Test", Start: now, ExtraProps: []string{"URL:https://example.com\r\nATTENDEE:x"}},
+		},
 	}
 
 	for _, tc := range invalidCases {
@@ -176,5 +180,60 @@ func TestFormatICSInjectionPreventionAndValidation(t *testing.T) {
 				t.Errorf("FormatICS(%s) expected error, got nil", tc.name)
 			}
 		})
+	}
+}
+
+func TestSequenceAndExtraPropsRoundTrip(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	origICS := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"BEGIN:VEVENT",
+		"UID:meta-roundtrip-1",
+		"SEQUENCE:2",
+		"DTSTART:20261223T100000Z",
+		"DTEND:20261223T110000Z",
+		"SUMMARY:External Client Event",
+		"CATEGORIES:Work,Planning",
+		"URL:https://example.com/meet",
+		"CLASS:PRIVATE",
+		"TRANSP:TRANSPARENT",
+		"END:VEVENT",
+		"END:VCALENDAR",
+		"",
+	}, "\r\n")
+
+	parsed, err := Parse(strings.NewReader(origICS), time.UTC)
+	if err != nil {
+		t.Fatalf("Parse() error: %v", err)
+	}
+	if len(parsed) != 1 {
+		t.Fatalf("len(parsed) = %d, want 1", len(parsed))
+	}
+	ev := parsed[0]
+	if ev.Sequence != 2 {
+		t.Fatalf("ev.Sequence = %d, want 2", ev.Sequence)
+	}
+	if len(ev.ExtraProps) != 4 {
+		t.Fatalf("ev.ExtraProps = %v, want 4 preserved properties", ev.ExtraProps)
+	}
+
+	ev.Sequence++
+	ev.Summary = "Edited in Moondial"
+	raw, err := FormatICS(ev, now)
+	if err != nil {
+		t.Fatalf("FormatICS() error: %v", err)
+	}
+	out := string(raw)
+	for _, want := range []string{
+		"SEQUENCE:3\r\n",
+		"CATEGORIES:Work,Planning\r\n",
+		"URL:https://example.com/meet\r\n",
+		"CLASS:PRIVATE\r\n",
+		"TRANSP:TRANSPARENT\r\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("FormatICS output missing %q:\n%s", want, out)
+		}
 	}
 }

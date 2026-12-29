@@ -78,7 +78,7 @@ func (s *Store) CreateEvent(calID string, ev ical.Event, now time.Time) (ical.Ev
 		return ical.Event{}, err
 	}
 
-	if err := writeFileAtomic(cal.Path, dstPath, payload); err != nil {
+	if err := WriteFileAtomic(cal.Path, dstPath, payload); err != nil {
 		return ical.Event{}, err
 	}
 
@@ -125,13 +125,15 @@ func (s *Store) UpdateEvent(oldEv, newEv ical.Event, now time.Time) (ical.Event,
 	newEv.UID = oldEv.UID
 	newEv.CalendarID = cal.ID
 	newEv.FilePath = oldEv.FilePath
+	newEv.Sequence = max(oldEv.Sequence, 0) + 1
+	newEv.ExtraProps = oldEv.ExtraProps
 
 	payload, err := ical.FormatICS(newEv, now)
 	if err != nil {
 		return ical.Event{}, EditRecord{}, fmt.Errorf("format updated event: %w", err)
 	}
 
-	if err := writeFileAtomic(cal.Path, oldEv.FilePath, payload); err != nil {
+	if err := WriteFileAtomic(cal.Path, oldEv.FilePath, payload); err != nil {
 		return ical.Event{}, EditRecord{}, err
 	}
 
@@ -173,7 +175,7 @@ func (s *Store) RestoreEditedEvent(rec EditRecord, loc *time.Location) error {
 		return fmt.Errorf("refusing to restore outside calendar dir: %w", err)
 	}
 
-	if err := writeFileAtomic(cal.Path, rec.FilePath, rec.PreviousBytes); err != nil {
+	if err := WriteFileAtomic(cal.Path, rec.FilePath, rec.PreviousBytes); err != nil {
 		return err
 	}
 
@@ -304,7 +306,12 @@ func (s *Store) removeEventsByFilePath(path string) {
 	s.Events = kept
 }
 
-func writeFileAtomic(dir, dstPath string, data []byte) error {
+// WriteFileAtomic writes data to dstPath inside dir using a private 0600
+// O_CREATE|O_EXCL temporary file, fsync, and atomic os.Rename.
+func WriteFileAtomic(dir, dstPath string, data []byte) error {
+	if err := VerifyInsideDir(dir, dstPath); err != nil {
+		return err
+	}
 	tmpName := ".tmp-" + uuid.NewString()
 	tmpPath, err := SafeJoin(dir, tmpName)
 	if err != nil {
@@ -365,7 +372,7 @@ func moveFileSafe(src, dst string) error {
 		return fmt.Errorf("%q exceeds maximum size", src)
 	}
 
-	if err := writeFileAtomic(filepath.Dir(dst), dst, data); err != nil {
+	if err := WriteFileAtomic(filepath.Dir(dst), dst, data); err != nil {
 		return err
 	}
 	return os.Remove(src)

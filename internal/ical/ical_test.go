@@ -337,3 +337,197 @@ func TestDescribeRRule(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandPathologicalRRuleBounded(t *testing.T) {
+	rangeStart := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	rangeEnd := time.Date(2029, 12, 1, 0, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name      string
+		ev        Event
+		wantCount int
+	}{
+		{
+			name: "secondly in range falls back to base instance",
+			ev: Event{
+				UID:     "dos-secondly",
+				Summary: "Secondly",
+				Start:   time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC),
+				End:     time.Date(2026, 12, 2, 10, 1, 0, 0, time.UTC),
+				RRule:   "FREQ=SECONDLY",
+			},
+			wantCount: 1,
+		},
+		{
+			name: "minutely in range falls back to base instance",
+			ev: Event{
+				UID:     "dos-minutely",
+				Summary: "Minutely",
+				Start:   time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC),
+				End:     time.Date(2026, 12, 2, 10, 1, 0, 0, time.UTC),
+				RRule:   "FREQ=MINUTELY",
+			},
+			wantCount: 1,
+		},
+		{
+			name: "ancient DTSTART with secondly returns immediately",
+			ev: Event{
+				UID:     "dos-ancient-secondly",
+				Summary: "Ancient Secondly",
+				Start:   time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
+				End:     time.Date(1900, 1, 1, 0, 1, 0, 0, time.UTC),
+				RRule:   "FREQ=SECONDLY",
+			},
+			wantCount: 0,
+		},
+		{
+			name: "ancient DTSTART with hourly bounded by maxRRuleSteps",
+			ev: Event{
+				UID:     "dos-ancient-hourly",
+				Summary: "Ancient Hourly",
+				Start:   time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
+				End:     time.Date(1900, 1, 1, 1, 0, 0, 0, time.UTC),
+				RRule:   "FREQ=HOURLY",
+			},
+			wantCount: 0,
+		},
+		{
+			name: "hourly over 3-year window capped at maxOccurrencesPerEvent",
+			ev: Event{
+				UID:     "dos-hourly-wide",
+				Summary: "Hourly Wide",
+				Start:   time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+				End:     time.Date(2026, 12, 1, 0, 30, 0, 0, time.UTC),
+				RRule:   "FREQ=HOURLY",
+			},
+			wantCount: maxOccurrencesPerEvent,
+		},
+		{
+			name: "historical yearly birthday still expands normally",
+			ev: Event{
+				UID:     "birthday-1940",
+				Summary: "Birthday",
+				Start:   time.Date(1940, 5, 15, 0, 0, 0, 0, time.UTC),
+				End:     time.Date(1940, 5, 16, 0, 0, 0, 0, time.UTC),
+				AllDay:  true,
+				RRule:   "FREQ=YEARLY",
+			},
+			wantCount: 3, // 2027, 2028, 2029
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			occs := Expand([]Event{tc.ev}, rangeStart, rangeEnd, time.UTC)
+			elapsed := time.Since(start)
+			if elapsed > 2*time.Second {
+				t.Fatalf("Expand took %v, expected fast bounded execution", elapsed)
+			}
+			if len(occs) != tc.wantCount {
+				t.Errorf("len(occs) = %d, want %d", len(occs), tc.wantCount)
+			}
+		})
+	}
+}
+
+func TestAllDayUntilInclusiveAcrossTimezones(t *testing.T) {
+	ics := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"BEGIN:VEVENT",
+		"UID:allday-until",
+		"DTSTART;VALUE=DATE:20261201",
+		"RRULE:FREQ=DAILY;UNTIL=20261205",
+		"SUMMARY:Five-Day Series",
+		"END:VEVENT",
+		"END:VCALENDAR",
+		"",
+	}, "\r\n")
+
+	zones := []string{"America/New_York", "UTC", "Europe/Amsterdam"}
+	for _, tz := range zones {
+		t.Run(tz, func(t *testing.T) {
+			loc := mustLoadLocation(t, tz)
+			events, err := Parse(strings.NewReader(ics), loc)
+			if err != nil {
+				t.Fatalf("Parse() error: %v", err)
+			}
+
+			occs := Expand(
+				events,
+				time.Date(2026, 12, 1, 0, 0, 0, 0, loc),
+				time.Date(2026, 12, 10, 0, 0, 0, 0, loc),
+				loc,
+			)
+			if len(occs) != 5 {
+				t.Fatalf("%s: len(occs) = %d, want 5", tz, len(occs))
+			}
+			for i, occ := range occs {
+				wantDay := i + 1
+				if occ.Start.Day() != wantDay {
+					t.Errorf("%s: occ[%d].Start.Day() = %d, want %d", tz, i, occ.Start.Day(), wantDay)
+				}
+			}
+		})
+	}
+}
+
+func TestParseReminderDurationAndOverflow(t *testing.T) {
+	tests := []struct {
+		raw    string
+		want   time.Duration
+		wantOK bool
+	}{
+		{raw: "PT0S", want: 0, wantOK: true},
+		{raw: "-PT15M", want: -15 * time.Minute, wantOK: true},
+		{raw: "-PT1H30M5S", want: -(time.Hour + 30*time.Minute + 5*time.Second), wantOK: true},
+		{raw: "-P1D", want: -24 * time.Hour, wantOK: true},
+		{raw: "-P2W", want: -14 * 24 * time.Hour, wantOK: true},
+		{raw: "+PT10M", want: 10 * time.Minute, wantOK: true},
+		{raw: "-P1DT2H", want: -(26 * time.Hour), wantOK: true},
+		{raw: "", wantOK: false},
+		{raw: "P", wantOK: false},
+		{raw: "-PT", wantOK: false},
+		{raw: "-P1X", wantOK: false},
+		{raw: "-P99999999999W", wantOK: false},
+		{raw: "-PT999999999999999H", wantOK: false},
+		{raw: "-P15000W15000W", wantOK: false},
+		{raw: "-P15000WT2000000H", wantOK: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.raw, func(t *testing.T) {
+			got, ok := ParseReminderDuration(tc.raw)
+			if ok != tc.wantOK {
+				t.Fatalf("ParseReminderDuration(%q) ok = %v, want %v (dur=%v)", tc.raw, ok, tc.wantOK, got)
+			}
+			if ok && got != tc.want {
+				t.Errorf("ParseReminderDuration(%q) = %v, want %v", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFormatReminderLabel(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want string
+	}{
+		{raw: "", want: ""},
+		{raw: "PT0S", want: "At start"},
+		{raw: "-PT0M", want: "At start"},
+		{raw: "-PT10M", want: "10 min before"},
+		{raw: "-PT15M", want: "15 min before"},
+		{raw: "-PT30M", want: "30 min before"},
+		{raw: "-PT1H", want: "1 hour before"},
+		{raw: "-P1D", want: "1 day before"},
+		{raw: "-P1W", want: "-P1W"},
+	}
+
+	for _, tc := range tests {
+		if got := FormatReminderLabel(tc.raw); got != tc.want {
+			t.Errorf("FormatReminderLabel(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}

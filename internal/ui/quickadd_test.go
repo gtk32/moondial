@@ -36,9 +36,9 @@ func TestParseQuickAdd(t *testing.T) {
 		},
 		{
 			name:      "spaced time range with emoji shortcode",
-			input:     "12:00 - 13:00 :coffee: test vanuit moondial @Personal",
+			input:     "12:00 - 13:00 :coffee: test from moondial @Personal",
 			wantCal:   "personal",
-			wantTitle: "☕ test vanuit moondial",
+			wantTitle: "☕ test from moondial",
 			wantAll:   false,
 			wantStart: time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC),
 			wantEnd:   time.Date(2026, 12, 23, 13, 0, 0, 0, time.UTC),

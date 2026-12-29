@@ -16,17 +16,18 @@ import (
 )
 
 type eventFormData struct {
-	Title      string
-	Emoji      string
-	CalendarID string
-	Date       string
-	AllDay     bool
-	StartTime  string
-	EndTime    string
-	Repeat     string
-	Reminder   string
-	Location   string
-	Notes      string
+	Title          string
+	Emoji          string
+	CalendarID     string
+	Date           string
+	AllDay         bool
+	AllDaySpanDays int
+	StartTime      string
+	EndTime        string
+	Repeat         string
+	Reminder       string
+	Location       string
+	Notes          string
 }
 
 func reminderSelectField(value *string) huh.Field {
@@ -56,13 +57,8 @@ func newEventForm(
 ) (*huh.Form, *eventFormData) {
 	cal, _ := resolveDefaultWritableCalendar(defaultCalID, writable)
 
-	// Smart default start: next full hour after now, 1 hour duration.
-	nextHour := now.Truncate(time.Hour).Add(time.Hour)
-	defaultStart := fmt.Sprintf("%02d:00", nextHour.Hour())
-	defaultEnd := fmt.Sprintf("%02d:00", (nextHour.Hour()+1)%24)
-	if nextHour.Hour() == 23 {
-		defaultEnd = "23:59"
-	}
+	// Smart default start: next full hour after now, 1 hour duration (clamped at 23:00–23:59).
+	defaultStart, defaultEnd := defaultEventTimeRange(now)
 
 	data := &eventFormData{
 		CalendarID: cal.ID,
@@ -195,13 +191,10 @@ func newEditEventForm(
 ) (*huh.Form, *eventFormData) {
 	startTime := ev.Start.Format("15:04")
 	endTime := ev.End.Format("15:04")
+	allDaySpan := 1
 	if ev.AllDay {
-		nextHour := now.Truncate(time.Hour).Add(time.Hour)
-		startTime = fmt.Sprintf("%02d:00", nextHour.Hour())
-		endTime = fmt.Sprintf("%02d:00", (nextHour.Hour()+1)%24)
-		if nextHour.Hour() == 23 {
-			endTime = "23:59"
-		}
+		allDaySpan = calendarDaySpan(ev.Start, ev.End)
+		startTime, endTime = defaultEventTimeRange(now)
 	}
 
 	repeatVal := ""
@@ -221,17 +214,18 @@ func newEditEventForm(
 	existingEmoji, cleanTitle := StripLeadingEmoji(ev.Summary)
 
 	data := &eventFormData{
-		Title:      cleanTitle,
-		Emoji:      existingEmoji,
-		CalendarID: ev.CalendarID,
-		Date:       f.ShortDate(ev.Start),
-		AllDay:     ev.AllDay,
-		StartTime:  startTime,
-		EndTime:    endTime,
-		Repeat:     repeatVal,
-		Reminder:   reminderVal,
-		Location:   ev.Location,
-		Notes:      ev.Description,
+		Title:          cleanTitle,
+		Emoji:          existingEmoji,
+		CalendarID:     ev.CalendarID,
+		Date:           f.ShortDate(ev.Start),
+		AllDay:         ev.AllDay,
+		AllDaySpanDays: allDaySpan,
+		StartTime:      startTime,
+		EndTime:        endTime,
+		Repeat:         repeatVal,
+		Reminder:       reminderVal,
+		Location:       ev.Location,
+		Notes:          ev.Description,
 	}
 
 	basicsGroup := huh.NewGroup(
@@ -345,7 +339,7 @@ func buildEventFromForm(data *eventFormData, base time.Time, f datefmt.Formatter
 
 	if data.AllDay {
 		ev.Start = datefmt.DateOnly(day)
-		ev.End = ev.Start.AddDate(0, 0, 1)
+		ev.End = ev.Start.AddDate(0, 0, max(data.AllDaySpanDays, 1))
 		return ev, nil
 	}
 
@@ -367,11 +361,25 @@ func buildEventFromForm(data *eventFormData, base time.Time, f datefmt.Formatter
 	return ev, nil
 }
 
+func defaultEventTimeRange(now time.Time) (string, string) {
+	if now.Hour() >= 22 {
+		return "23:00", "23:59"
+	}
+	startHour := now.Hour() + 1
+	return fmt.Sprintf("%02d:00", startHour), fmt.Sprintf("%02d:00", startHour+1)
+}
+
 func validateHHMM(s string) error {
 	if _, _, ok := parseClockHHMM(s); !ok {
 		return errors.New("use 24h HH:MM format (e.g. 14:30)")
 	}
 	return nil
+}
+
+func calendarDaySpan(start, end time.Time) int {
+	s := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
+	e := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, time.UTC)
+	return max(int(e.Sub(s)/(24*time.Hour)), 1)
 }
 
 func moonflyHuhTheme(th theme.Theme) huh.Theme {

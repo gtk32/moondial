@@ -110,10 +110,14 @@ func TestLiveSearchAndCalendarFilter(t *testing.T) {
 		t.Fatalf("selectedDay = %v, want %v", m.selectedDay, wantDate)
 	}
 
-	// 2. Calendar filter ('c'): move to "work" (index 1) and toggle hidden with Space.
+	// 2. Calendar filter ('c'): render overlay, move to "work" (index 1) and toggle hidden with Space.
 	m, _ = updateModel(t, m, keyPress("c"))
 	if m.mode != modeFilter {
 		t.Fatalf("mode = %v, want modeFilter", m.mode)
+	}
+	filterView := stripANSI(m.View().Content)
+	if !strings.Contains(filterView, "Calendars") || !strings.Contains(filterView, "Work") {
+		t.Errorf("filter overlay missing expected labels:\n%s", filterView)
 	}
 	m, _ = updateModel(t, m, keyPress("j"))
 	m, _ = updateModel(t, m, keySpace())
@@ -144,5 +148,61 @@ func TestSelectionArrowIndicatorInDayPane(t *testing.T) {
 	}
 	if !strings.Contains(out, "hjkl/←↓↑→") {
 		t.Error("expected arrow indicators next to hjkl in footer")
+	}
+}
+
+func TestSearchIncludesPastOnlyRecurringSeries(t *testing.T) {
+	m := newTestModel(t)
+	// Fixed now is Dec 23, 2026; add a 4-week recurring course in Oct 2026 (all in the past).
+	m.store.Events = append(m.store.Events, ical.Event{
+		UID:        "past-course",
+		CalendarID: "personal",
+		Summary:    "Go Workshop",
+		Start:      time.Date(2026, 10, 1, 18, 0, 0, 0, time.UTC),
+		End:        time.Date(2026, 10, 1, 20, 0, 0, 0, time.UTC),
+		RRule:      "FREQ=WEEKLY;COUNT=4",
+	})
+	m.refreshCaches()
+
+	m, _ = updateModel(t, m, keyPress("/"))
+	for _, ch := range "Workshop" {
+		m, _ = updateModel(t, m, keyPress(string(ch)))
+	}
+
+	if len(m.searchResults) != 1 {
+		t.Fatalf("len(searchResults) = %d, want 1 (latest past occurrence): %+v", len(m.searchResults), m.searchResults)
+	}
+	// Oct 1 + 3 weeks = Oct 22 (the 4th and latest occurrence).
+	if m.searchResults[0].Start.Month() != time.October || m.searchResults[0].Start.Day() != 22 {
+		t.Errorf("searchResults[0].Start = %v, want Oct 22", m.searchResults[0].Start)
+	}
+}
+
+func TestGotoBarRendersPreviewAndError(t *testing.T) {
+	m := newTestModel(t)
+	m.width = 120
+	m.height = 30
+
+	m, _ = updateModel(t, m, keyPress("g"))
+	if m.mode != modeGoto {
+		t.Fatalf("mode = %v, want modeGoto", m.mode)
+	}
+	emptyView := stripANSI(m.View().Content)
+	if !strings.Contains(emptyView, "Jump to:") {
+		t.Errorf("goto bar missing prompt label:\n%s", emptyView)
+	}
+
+	for _, ch := range "+1d" {
+		m, _ = updateModel(t, m, keyPress(string(ch)))
+	}
+	validView := stripANSI(m.View().Content)
+	if !strings.Contains(validView, "→") {
+		t.Errorf("goto bar missing live date preview:\n%s", validView)
+	}
+
+	m.gotoInput.SetValue("not-a-date")
+	errView := stripANSI(m.View().Content)
+	if !strings.Contains(errView, "✗") {
+		t.Errorf("goto bar missing error indicator for invalid input:\n%s", errView)
 	}
 }
