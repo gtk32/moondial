@@ -194,3 +194,93 @@ func TestUpdateEventIncrementsSequenceAndPreservesExtraProps(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateLocalCalendarName(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		want    string
+		wantErr bool
+	}{
+		{name: "empty defaults to personal", input: "", want: DefaultLocalCalendarName},
+		{name: "whitespace defaults to personal", input: "   ", want: DefaultLocalCalendarName},
+		{name: "custom name trimmed", input: "  work  ", want: "work"},
+		{name: "name with spaces and hyphen", input: "My Calendar-1", want: "My Calendar-1"},
+		{name: "hidden dot prefix rejected", input: ".secret", wantErr: true},
+		{name: "dotdot rejected", input: "..", wantErr: true},
+		{name: "path traversal rejected", input: "../escape", wantErr: true},
+		{name: "forward slash rejected", input: "a/b", wantErr: true},
+		{name: "backslash rejected", input: `a\b`, wantErr: true},
+		{name: "control char rejected", input: "bad\nname", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ValidateLocalCalendarName(tc.input)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("ValidateLocalCalendarName(%q) = %q, want error", tc.input, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ValidateLocalCalendarName(%q) unexpected error: %v", tc.input, err)
+			}
+			if got != tc.want {
+				t.Errorf("ValidateLocalCalendarName(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCreateLocalCalendar(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "calendars")
+
+	// Empty input creates default "personal" directory (including parent dir).
+	name, dirPath, err := CreateLocalCalendar(base, "")
+	if err != nil {
+		t.Fatalf("CreateLocalCalendar default error: %v", err)
+	}
+	if name != DefaultLocalCalendarName {
+		t.Errorf("name = %q, want %q", name, DefaultLocalCalendarName)
+	}
+	wantPath := filepath.Join(base, DefaultLocalCalendarName)
+	if dirPath != wantPath {
+		t.Errorf("dirPath = %q, want %q", dirPath, wantPath)
+	}
+	info, err := os.Stat(dirPath)
+	if err != nil {
+		t.Fatalf("stat %q: %v", dirPath, err)
+	}
+	if !info.IsDir() {
+		t.Fatalf("expected %q to be a directory", dirPath)
+	}
+	if perm := info.Mode().Perm(); perm != 0o700 {
+		t.Errorf("dir permissions = %o, want 0700", perm)
+	}
+
+	// Custom name creates matching directory and is auto-discovered.
+	customName, customDir, err := CreateLocalCalendar(base, "work")
+	if err != nil {
+		t.Fatalf("CreateLocalCalendar custom error: %v", err)
+	}
+	if customName != "work" || customDir != filepath.Join(base, "work") {
+		t.Errorf("got (%q, %q), want (work, %q)", customName, customDir, filepath.Join(base, "work"))
+	}
+
+	// Rejects unsafe names and regular-file collision.
+	if _, _, err := CreateLocalCalendar(base, "../escape"); err == nil {
+		t.Fatal("expected error for traversal name")
+	}
+	if _, _, err := CreateLocalCalendar("", "personal"); err == nil {
+		t.Fatal("expected error for empty calendarsDir")
+	}
+
+	fileCollision := filepath.Join(base, "notadir")
+	if err := os.WriteFile(fileCollision, []byte("x"), 0o600); err != nil {
+		t.Fatalf("write collision file: %v", err)
+	}
+	if _, _, err := CreateLocalCalendar(base, "notadir"); err == nil {
+		t.Fatal("expected error when target path is an existing regular file")
+	}
+}

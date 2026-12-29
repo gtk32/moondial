@@ -200,3 +200,167 @@ func TestLoadWithCacheInvalidatesOnFallbackTimezoneChange(t *testing.T) {
 		t.Errorf("Amsterdam load Start = %v (loc=%s), want 09:00 Europe/Amsterdam", got, got.Location())
 	}
 }
+
+func TestLoadWithCacheSkipsWriteOnCleanHitAndRewritesOnDirty(t *testing.T) {
+	root := t.TempDir()
+	calDir := filepath.Join(root, "personal")
+	cacheDir := t.TempDir()
+	cachePath := filepath.Join(cacheDir, indexCacheFilename)
+
+	if err := os.MkdirAll(calDir, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	cfg := config.Config{
+		CalendarsDir: root,
+		Calendars: []config.CalendarConfig{
+			{ID: "personal", Name: "Personal", Path: calDir, Color: "#ff5189"},
+		},
+	}
+
+	fixedPast := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	stampCache := func() os.FileInfo {
+		t.Helper()
+		if err := os.Chtimes(cachePath, fixedPast, fixedPast); err != nil {
+			t.Fatalf("chtimes index.gob: %v", err)
+		}
+		info, err := os.Stat(cachePath)
+		if err != nil {
+			t.Fatalf("stat index.gob: %v", err)
+		}
+		return info
+	}
+
+	assertUnchanged := func(step string, before os.FileInfo) {
+		t.Helper()
+		after, err := os.Stat(cachePath)
+		if err != nil {
+			t.Fatalf("%s: stat index.gob: %v", step, err)
+		}
+		if !os.SameFile(before, after) || !after.ModTime().Equal(fixedPast) {
+			t.Fatalf("%s: expected index.gob untouched on clean hit (sameFile=%v modTime=%v)",
+				step, os.SameFile(before, after), after.ModTime())
+		}
+	}
+
+	assertRewritten := func(step string, before os.FileInfo) {
+		t.Helper()
+		after, err := os.Stat(cachePath)
+		if err != nil {
+			t.Fatalf("%s: stat index.gob: %v", step, err)
+		}
+		if os.SameFile(before, after) {
+			t.Fatalf("%s: expected atomic rewrite of index.gob (new inode), but file was untouched", step)
+		}
+	}
+
+	makeICS := func(uid, summary string) []byte {
+		return []byte(strings.Join([]string{
+			"BEGIN:VCALENDAR",
+			"VERSION:2.0",
+			"BEGIN:VEVENT",
+			"UID:" + uid,
+			"DTSTART:20261223T090000Z",
+			"DTEND:20261223T100000Z",
+			"SUMMARY:" + summary,
+			"END:VEVENT",
+			"END:VCALENDAR",
+			"",
+		}, "\r\n"))
+	}
+
+	// 1. Empty calendar: cold load creates index.gob; warm load skips rewrite.
+	if _, err := LoadWithCache(cfg, time.UTC, cacheDir); err != nil {
+		t.Fatalf("cold empty LoadWithCache: %v", err)
+	}
+	before := stampCache()
+	if _, err := LoadWithCache(cfg, time.UTC, cacheDir); err != nil {
+		t.Fatalf("warm empty LoadWithCache: %v", err)
+	}
+	assertUnchanged("empty warm hit", before)
+
+	// 2. Adding ev1.ics rewrites index.gob; subsequent warm load skips rewrite.
+	ev1Path := filepath.Join(calDir, "ev1.ics")
+	if err := os.WriteFile(ev1Path, makeICS("ev-1", "First"), 0o600); err != nil {
+		t.Fatalf("write ev1: %v", err)
+	}
+	st, err := LoadWithCache(cfg, time.UTC, cacheDir)
+	if err != nil || len(st.Events) != 1 || st.Events[0].Summary != "First" {
+		t.Fatalf("after add ev1: st=%+v err=%v", st, err)
+	}
+	assertRewritten("add ev1", before)
+
+	before = stampCache()
+	if _, err := LoadWithCache(cfg, time.UTC, cacheDir); err != nil {
+		t.Fatalf("warm hit ev1: %v", err)
+	}
+	assertUnchanged("warm hit ev1", before)
+
+	// 3. Modifying ev1.ics rewrites index.gob; subsequent warm load skips rewrite.
+	if err := os.WriteFile(ev1Path, makeICS("ev-1", "First Updated"), 0o600); err != nil {
+		t.Fatalf("modify ev1: %v", err)
+	}
+	futureMod := time.Now().Add(10 * time.Second)
+	if err := os.Chtimes(ev1Path, futureMod, futureMod); err != nil {
+		t.Fatalf("chtimes ev1: %v", err)
+	}
+	st, err = LoadWithCache(cfg, time.UTC, cacheDir)
+	if err != nil || len(st.Events) != 1 || st.Events[0].Summary != "First Updated" {
+		t.Fatalf("after modify ev1: st=%+v err=%v", st, err)
+	}
+	assertRewritten("modify ev1", before)
+
+	// 4. Adding ev2.ics and then deleting it each rewrite index.gob once, then settle.
+	before = stampCache()
+	ev2Path := filepath.Join(calDir, "ev2.ics")
+	if err := os.WriteFile(ev2Path, makeICS("ev-2", "Second"), 0o600); err != nil {
+		t.Fatalf("write ev2: %v", err)
+	}
+	st, err = LoadWithCache(cfg, time.UTC, cacheDir)
+	if err != nil || len(st.Events) != 2 {
+		t.Fatalf("after add ev2: len=%d err=%v", len(st.Events), err)
+	}
+	assertRewritten("add ev2", before)
+
+	before = stampCache()
+	if err := os.Remove(ev2Path); err != nil {
+		t.Fatalf("remove ev2: %v", err)
+	}
+	st, err = LoadWithCache(cfg, time.UTC, cacheDir)
+	if err != nil || len(st.Events) != 1 {
+		t.Fatalf("after delete ev2: len=%d err=%v", len(st.Events), err)
+	}
+	assertRewritten("delete ev2", before)
+
+	before = stampCache()
+	if _, err := LoadWithCache(cfg, time.UTC, cacheDir); err != nil {
+		t.Fatalf("post-delete warm hit: %v", err)
+	}
+	assertUnchanged("post-delete warm hit", before)
+
+	// 5. Corrupt index.gob and fallback timezone change both rewrite cleanly, then settle.
+	if err := os.WriteFile(cachePath, []byte("not-a-valid-gob"), 0o600); err != nil {
+		t.Fatalf("corrupt cache: %v", err)
+	}
+	before = stampCache()
+	if _, err := LoadWithCache(cfg, time.UTC, cacheDir); err != nil {
+		t.Fatalf("recover corrupt cache: %v", err)
+	}
+	assertRewritten("corrupt cache recovery", before)
+
+	before = stampCache()
+	amsterdam, err := time.LoadLocation("Europe/Amsterdam")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	if _, err := LoadWithCache(cfg, amsterdam, cacheDir); err != nil {
+		t.Fatalf("tz change load: %v", err)
+	}
+	assertRewritten("timezone change", before)
+
+	before = stampCache()
+	if _, err := LoadWithCache(cfg, amsterdam, cacheDir); err != nil {
+		t.Fatalf("warm hit after tz change: %v", err)
+	}
+	assertUnchanged("warm hit after tz change", before)
+}

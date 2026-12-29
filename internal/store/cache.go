@@ -134,6 +134,7 @@ func LoadWithCache(cfg config.Config, loc *time.Location, cacheDir string) (*Sto
 		}
 	}
 
+	parsedChanged := false
 	if len(jobs) > 0 {
 		workers := max(runtime.NumCPU(), 2)
 		if workers > len(jobs) {
@@ -173,6 +174,7 @@ func LoadWithCache(cfg config.Config, loc *time.Location, cacheDir string) (*Sto
 							Size:            job.size,
 							Events:          dehydrateEvents(evs),
 						}
+						parsedChanged = true
 					}
 					mu.Unlock()
 				}
@@ -187,8 +189,12 @@ func LoadWithCache(cfg config.Config, loc *time.Location, cacheDir string) (*Sto
 	sortEvents(st.Events)
 	sortWarnings(st.Warnings)
 
-	// Persist refreshed index best-effort (never fail calendar loading on cache IO).
-	writeIndexCache(cacheDir, tzKey, nextEntries)
+	// Persist refreshed index best-effort only when cache contents changed
+	// (never fail calendar loading on cache IO).
+	dirty := prevEntries == nil || parsedChanged || len(nextEntries) != len(prevEntries)
+	if dirty {
+		writeIndexCache(cacheDir, tzKey, nextEntries)
+	}
 	return st, nil
 }
 
