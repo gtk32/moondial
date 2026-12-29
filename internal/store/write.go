@@ -125,6 +125,8 @@ func (s *Store) UpdateEvent(oldEv, newEv ical.Event, now time.Time) (ical.Event,
 	newEv.UID = oldEv.UID
 	newEv.CalendarID = cal.ID
 	newEv.FilePath = oldEv.FilePath
+	newEv.Sequence = max(oldEv.Sequence, 0) + 1
+	newEv.ExtraProps = oldEv.ExtraProps
 
 	payload, err := ical.FormatICS(newEv, now)
 	if err != nil {

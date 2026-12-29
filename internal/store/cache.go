@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	indexCacheVersion  = 1
+	indexCacheVersion  = 2
 	indexCacheFilename = "index.gob"
 	maxIndexCacheBytes = 32 * 1024 * 1024 // 32 MiB
 )

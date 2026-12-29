@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,5 +126,71 @@ func TestRunSync(t *testing.T) {
 	}
 	if res.Summary != "synced ok" {
 		t.Errorf("RunSync summary = %q, want %q", res.Summary, "synced ok")
+	}
+}
+
+func TestUpdateEventIncrementsSequenceAndPreservesExtraProps(t *testing.T) {
+	calDir := t.TempDir()
+	icsPath := filepath.Join(calDir, "client-ev.ics")
+	origICS := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"BEGIN:VEVENT",
+		"UID:client-ev",
+		"SEQUENCE:2",
+		"DTSTART:20261224T100000Z",
+		"DTEND:20261224T110000Z",
+		"SUMMARY:Original Title",
+		"CATEGORIES:Work",
+		"URL:https://example.com/room",
+		"CLASS:PRIVATE",
+		"TRANSP:TRANSPARENT",
+		"END:VEVENT",
+		"END:VCALENDAR",
+		"",
+	}, "\r\n")
+	if err := os.WriteFile(icsPath, []byte(origICS), 0o600); err != nil {
+		t.Fatalf("write orig ics: %v", err)
+	}
+
+	parsed, err := ical.Parse(strings.NewReader(origICS), time.UTC)
+	if err != nil || len(parsed) != 1 {
+		t.Fatalf("Parse() = (%d, %v), want 1 event", len(parsed), err)
+	}
+	oldEv := parsed[0]
+	oldEv.CalendarID = "personal"
+	oldEv.FilePath = icsPath
+
+	st := &Store{
+		Calendars: []Calendar{{ID: "personal", Name: "Personal", Path: calDir}},
+		Events:    []ical.Event{oldEv},
+	}
+
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	edited := oldEv
+	edited.Summary = "Updated Title"
+	updated, _, err := st.UpdateEvent(oldEv, edited, now)
+	if err != nil {
+		t.Fatalf("UpdateEvent() error: %v", err)
+	}
+	if updated.Sequence != 3 {
+		t.Errorf("updated.Sequence = %d, want 3", updated.Sequence)
+	}
+
+	diskBytes, err := os.ReadFile(icsPath)
+	if err != nil {
+		t.Fatalf("ReadFile() error: %v", err)
+	}
+	diskStr := string(diskBytes)
+	for _, want := range []string{
+		"SEQUENCE:3\r\n",
+		"CATEGORIES:Work\r\n",
+		"URL:https://example.com/room\r\n",
+		"CLASS:PRIVATE\r\n",
+		"TRANSP:TRANSPARENT\r\n",
+	} {
+		if !strings.Contains(diskStr, want) {
+			t.Errorf("updated .ics missing %q:\n%s", want, diskStr)
+		}
 	}
 }

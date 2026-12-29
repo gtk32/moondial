@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,6 +81,14 @@ func parseVEvent(comp *goical.Component, loc *time.Location) (Event, error) {
 		rruleRaw = SanitizeText(rp.Value, false)
 	}
 
+	sequence := 0
+	if seqProp := comp.Props.Get(goical.PropSequence); seqProp != nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(seqProp.Value)); err == nil && n > 0 {
+			sequence = n
+		}
+	}
+	extraProps := extractExtraProps(comp)
+
 	exDates := parseExDates(comp, loc)
 	recurrenceID, err := parseRecurrenceID(comp, loc)
 	if err != nil {
@@ -111,6 +121,8 @@ func parseVEvent(comp *goical.Component, loc *time.Location) (Event, error) {
 		ExDates:      exDates,
 		RecurrenceID: recurrenceID,
 		Status:       status,
+		Sequence:     sequence,
+		ExtraProps:   extraProps,
 		Protected:    protected,
 		HasAttendee:  hasAttendee,
 		HasOrganizer: hasOrganizer,
@@ -269,4 +281,111 @@ func sameCalendarDay(start, end time.Time) bool {
 	return start.Year() == endInStart.Year() &&
 		start.Month() == endInStart.Month() &&
 		start.Day() == endInStart.Day()
+}
+
+var managedVEventProps = map[string]struct{}{
+	goical.PropUID:            {},
+	goical.PropDateTimeStamp:  {},
+	goical.PropDateTimeStart:  {},
+	goical.PropDateTimeEnd:    {},
+	goical.PropDuration:       {},
+	goical.PropSummary:        {},
+	goical.PropLocation:       {},
+	goical.PropDescription:    {},
+	goical.PropRecurrenceRule: {},
+	goical.PropSequence:       {},
+	goical.PropLastModified:   {},
+	goical.PropAttendee:       {},
+	goical.PropOrganizer:      {},
+	goical.PropExceptionDates: {},
+	goical.PropRecurrenceID:   {},
+}
+
+func extractExtraProps(comp *goical.Component) []string {
+	if comp == nil || len(comp.Props) == 0 {
+		return nil
+	}
+
+	names := make([]string, 0, len(comp.Props))
+	for name := range comp.Props {
+		upper := strings.ToUpper(strings.TrimSpace(name))
+		if _, managed := managedVEventProps[upper]; managed {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+
+	var extras []string
+	for _, name := range names {
+		for _, prop := range comp.Props[name] {
+			if line, ok := formatExtraProp(prop); ok {
+				extras = append(extras, line)
+			}
+		}
+	}
+	return extras
+}
+
+func formatExtraProp(prop goical.Prop) (string, bool) {
+	name := strings.ToUpper(strings.TrimSpace(prop.Name))
+	if name == "" || containsControlChar(name) || strings.ContainsAny(name, ";:") {
+		return "", false
+	}
+
+	var b strings.Builder
+	b.WriteString(name)
+
+	if len(prop.Params) > 0 {
+		paramKeys := make([]string, 0, len(prop.Params))
+		for k := range prop.Params {
+			paramKeys = append(paramKeys, k)
+		}
+		sort.Strings(paramKeys)
+
+		for _, k := range paramKeys {
+			pk := strings.ToUpper(strings.TrimSpace(k))
+			if pk == "" || containsControlChar(pk) || strings.ContainsAny(pk, ";:=") {
+				continue
+			}
+			vals := prop.Params[k]
+			if len(vals) == 0 {
+				continue
+			}
+			formattedVals := make([]string, 0, len(vals))
+			for _, v := range vals {
+				cleanVal := stripControlChars(strings.ReplaceAll(v, `"`, ""))
+				if strings.ContainsAny(cleanVal, ";:,") {
+					cleanVal = `"` + cleanVal + `"`
+				}
+				formattedVals = append(formattedVals, cleanVal)
+			}
+			b.WriteByte(';')
+			b.WriteString(pk)
+			b.WriteByte('=')
+			b.WriteString(strings.Join(formattedVals, ","))
+		}
+	}
+
+	b.WriteByte(':')
+	b.WriteString(stripControlChars(prop.Value))
+	return b.String(), true
+}
+
+func stripControlChars(s string) string {
+	if !containsControlChar(s) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == '\r' || r == '\n' || containsControlChar(string(r)) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
