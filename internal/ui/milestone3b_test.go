@@ -146,3 +146,30 @@ func TestSelectionArrowIndicatorInDayPane(t *testing.T) {
 		t.Error("expected arrow indicators next to hjkl in footer")
 	}
 }
+
+func TestSearchIncludesPastOnlyRecurringSeries(t *testing.T) {
+	m := newTestModel(t)
+	// Fixed now is Dec 23, 2026; add a 4-week recurring course in Oct 2026 (all in the past).
+	m.store.Events = append(m.store.Events, ical.Event{
+		UID:        "past-course",
+		CalendarID: "personal",
+		Summary:    "Go Workshop",
+		Start:      time.Date(2026, 10, 1, 18, 0, 0, 0, time.UTC),
+		End:        time.Date(2026, 10, 1, 20, 0, 0, 0, time.UTC),
+		RRule:      "FREQ=WEEKLY;COUNT=4",
+	})
+	m.refreshCaches()
+
+	m, _ = updateModel(t, m, keyPress("/"))
+	for _, ch := range "Workshop" {
+		m, _ = updateModel(t, m, keyPress(string(ch)))
+	}
+
+	if len(m.searchResults) != 1 {
+		t.Fatalf("len(searchResults) = %d, want 1 (latest past occurrence): %+v", len(m.searchResults), m.searchResults)
+	}
+	// Oct 1 + 3 weeks = Oct 22 (the 4th and latest occurrence).
+	if m.searchResults[0].Start.Month() != time.October || m.searchResults[0].Start.Day() != 22 {
+		t.Errorf("searchResults[0].Start = %v, want Oct 22", m.searchResults[0].Start)
+	}
+}
