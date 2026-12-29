@@ -414,6 +414,28 @@ func TestExpandPathologicalRRuleBounded(t *testing.T) {
 			},
 			wantCount: 3, // 2027, 2028, 2029
 		},
+		{
+			name: "yearly BYSECOND and BYMINUTE amplification falls back safely",
+			ev: Event{
+				UID:     "dos-bysecond-yearly",
+				Summary: "Amplified Yearly",
+				Start:   time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC),
+				End:     time.Date(2026, 12, 2, 10, 30, 0, 0, time.UTC),
+				RRule:   "FREQ=YEARLY;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYMONTHDAY=1,2,3,4,5,6,7,8,9,10;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23;BYMINUTE=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15;BYSECOND=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15",
+			},
+			wantCount: 1,
+		},
+		{
+			name: "daily multi-BYMINUTE falls back safely",
+			ev: Event{
+				UID:     "dos-byminute-daily",
+				Summary: "Amplified Daily",
+				Start:   time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC),
+				End:     time.Date(2026, 12, 2, 10, 30, 0, 0, time.UTC),
+				RRule:   "FREQ=DAILY;BYMINUTE=0,15,30,45",
+			},
+			wantCount: 1,
+		},
 	}
 
 	for _, tc := range tests {
