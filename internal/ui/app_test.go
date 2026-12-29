@@ -386,3 +386,27 @@ func TestReadOnlyOnlyCalendarsOnboardingBehavior(t *testing.T) {
 		t.Errorf("unexpected toast: %q (err=%v)", mNoDir.toast, mNoDir.toastErr)
 	}
 }
+
+func TestEmptyCalendarOnboardingHintsAcrossViews(t *testing.T) {
+	calDir := filepath.Join(t.TempDir(), "calendars")
+	m := newEmptyCalendarTestModel(t, calDir)
+
+	// Narrow (< 90 cols) Overview shows month pane with create hint.
+	m, _ = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	if narrow := stripANSI(m.View().Content); !strings.Contains(narrow, "press a to create") {
+		t.Errorf("narrow Overview missing onboarding hint:\n%s", narrow)
+	}
+
+	// List view [3] shows empty-calendar onboarding hint.
+	m, _ = updateModel(t, m, tea.WindowSizeMsg{Width: 110, Height: 34})
+	m, _ = updateModel(t, m, keyPress("3"))
+	if listView := stripANSI(m.View().Content); !strings.Contains(listView, "press a to create a local calendar") {
+		t.Errorf("List view missing onboarding hint:\n%s", listView)
+	}
+
+	// Filter overlay [c] shows empty-calendar onboarding hint.
+	m, _ = updateModel(t, m, keyPress("c"))
+	if filterView := stripANSI(m.View().Content); !strings.Contains(filterView, "press a to create one") {
+		t.Errorf("Filter overlay missing onboarding hint:\n%s", filterView)
+	}
+}
