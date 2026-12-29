@@ -12,8 +12,13 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/gtk32/moondial/internal/config"
 	"github.com/gtk32/moondial/internal/ical"
 )
+
+// DefaultLocalCalendarName is the default directory name used when creating a
+// local calendar interactively without specifying a custom name.
+const DefaultLocalCalendarName = "personal"
 
 // TrashRecord tracks a safely deleted .ics file so the UI can undo the deletion
 // during the current session.
@@ -376,4 +381,66 @@ func moveFileSafe(src, dst string) error {
 		return err
 	}
 	return os.Remove(src)
+}
+
+// ValidateLocalCalendarName normalizes and validates a local calendar folder name.
+// An empty input defaults to DefaultLocalCalendarName ("personal").
+func ValidateLocalCalendarName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return DefaultLocalCalendarName, nil
+	}
+	if strings.HasPrefix(name, ".") {
+		return "", fmt.Errorf("calendar name %q must not start with '.'", name)
+	}
+	if err := config.ValidateSafeID(name); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// CreateLocalCalendar creates a private (0700) local vdir calendar folder under
+// calendarsDir after validating the name and verifying path containment.
+func CreateLocalCalendar(calendarsDir, rawName string) (string, string, error) {
+	trimmedBase := strings.TrimSpace(calendarsDir)
+	if trimmedBase == "" {
+		return "", "", errors.New("calendars directory must not be empty")
+	}
+	cleanBase := filepath.Clean(trimmedBase)
+	if cleanBase == "." {
+		return "", "", errors.New("calendars directory must not be empty")
+	}
+
+	name, err := ValidateLocalCalendarName(rawName)
+	if err != nil {
+		return "", "", err
+	}
+
+	dirPath, err := SafeJoin(cleanBase, name)
+	if err != nil {
+		return "", "", err
+	}
+
+	if err := os.MkdirAll(cleanBase, 0o700); err != nil {
+		return "", "", fmt.Errorf("create calendars directory %q: %w", cleanBase, err)
+	}
+	if err := VerifyInsideDir(cleanBase, dirPath); err != nil {
+		return "", "", err
+	}
+
+	info, err := os.Lstat(dirPath)
+	switch {
+	case err == nil:
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return "", "", fmt.Errorf("path %q already exists and is not a directory", dirPath)
+		}
+		return name, dirPath, nil
+	case !errors.Is(err, os.ErrNotExist):
+		return "", "", fmt.Errorf("stat local calendar %q: %w", dirPath, err)
+	}
+
+	if err := os.Mkdir(dirPath, 0o700); err != nil {
+		return "", "", fmt.Errorf("create local calendar %q: %w", name, err)
+	}
+	return name, dirPath, nil
 }

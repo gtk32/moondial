@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -217,5 +219,152 @@ func TestGotoPromptAndHelpOverlay(t *testing.T) {
 	m, _ = updateModel(t, m, keyPress("r"))
 	if !strings.Contains(m.toast, "Reloaded 3 events") {
 		t.Errorf("unexpected reload toast: %q", m.toast)
+	}
+}
+
+func newEmptyCalendarTestModel(t *testing.T, calDir string) Model {
+	t.Helper()
+	fixedNow := time.Date(2026, time.December, 23, 16, 43, 0, 0, time.UTC)
+
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatalf("config.Default: %v", err)
+	}
+	cfg.CalendarsDir = calDir
+
+	st, err := store.Load(cfg, time.UTC)
+	if err != nil {
+		t.Fatalf("store.Load: %v", err)
+	}
+
+	m, err := NewModel(cfg, st, Options{
+		Now:      func() time.Time { return fixedNow },
+		Loc:      time.UTC,
+		TrashDir: t.TempDir(),
+		Reload: func() (*store.Store, error) {
+			return store.Load(cfg, time.UTC)
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewModel: %v", err)
+	}
+	m, _ = updateModel(t, m, tea.WindowSizeMsg{Width: 110, Height: 34})
+	return m
+}
+
+func TestCreateLocalCalendarFlowFromEmptyState(t *testing.T) {
+	calDir := filepath.Join(t.TempDir(), "calendars")
+	m := newEmptyCalendarTestModel(t, calDir)
+
+	// Empty state renders local-create hint and calendars_dir path.
+	initialView := stripANSI(m.View().Content)
+	if !strings.Contains(initialView, "Press a to create a local calendar") {
+		t.Errorf("empty view missing local calendar hint:\n%s", initialView)
+	}
+
+	// Help overlay includes public holiday calendar tip.
+	m, _ = updateModel(t, m, keyPress("?"))
+	if !strings.Contains(stripANSI(m.View().Content), "holiday .ics") {
+		t.Error("help overlay missing public holiday .ics tip")
+	}
+	m, _ = updateModel(t, m, keyPress("esc"))
+
+	// Pressing 'a' opens create-calendar modal pre-filled with "personal".
+	m, _ = updateModel(t, m, keyPress("a"))
+	if m.mode != modeCreateCalendar {
+		t.Fatalf("mode = %v, want modeCreateCalendar", m.mode)
+	}
+	if got := m.createCalInput.Value(); got != store.DefaultLocalCalendarName {
+		t.Fatalf("createCalInput default = %q, want %q", got, store.DefaultLocalCalendarName)
+	}
+	modalView := stripANSI(m.View().Content)
+	if !strings.Contains(modalView, "Create Local Calendar") || !strings.Contains(modalView, "personal") {
+		t.Errorf("create calendar modal missing expected content:\n%s", modalView)
+	}
+
+	// Esc cancels without creating the directory.
+	m, _ = updateModel(t, m, keyPress("esc"))
+	if m.mode != modeNormal {
+		t.Fatalf("mode after esc = %v, want modeNormal", m.mode)
+	}
+	if _, err := os.Stat(calDir); !os.IsNotExist(err) {
+		t.Fatalf("expected %q not to exist after cancel, stat err=%v", calDir, err)
+	}
+
+	// Invalid name is rejected cleanly while remaining in modal.
+	m, _ = updateModel(t, m, keyPress("a"))
+	m.createCalInput.SetValue("../escape")
+	m, _ = updateModel(t, m, keyPress("enter"))
+	if m.mode != modeCreateCalendar {
+		t.Fatalf("expected modeCreateCalendar on invalid name, got %v", m.mode)
+	}
+	if !m.toastErr {
+		t.Error("expected error toast for invalid calendar name")
+	}
+
+	// Default name creates <calDir>/personal, reloads store, and returns to normal mode.
+	m.createCalInput.SetValue(store.DefaultLocalCalendarName)
+	m, _ = updateModel(t, m, keyPress("enter"))
+	if m.mode != modeNormal {
+		t.Fatalf("mode after creating calendar from 'a' = %v, want modeNormal", m.mode)
+	}
+	if _, err := os.Stat(filepath.Join(calDir, "personal")); err != nil {
+		t.Fatalf("expected personal calendar directory to exist: %v", err)
+	}
+	if len(m.calendars()) != 1 || m.calendars()[0].ID != "personal" {
+		t.Fatalf("reloaded calendars = %+v, want [personal]", m.calendars())
+	}
+	if !strings.Contains(m.toast, `Created local calendar "personal"`) {
+		t.Errorf("unexpected toast: %q", m.toast)
+	}
+}
+
+func TestCreateLocalCalendarCustomNameFromQuickAdd(t *testing.T) {
+	calDir := filepath.Join(t.TempDir(), "calendars")
+	m := newEmptyCalendarTestModel(t, calDir)
+
+	m, _ = updateModel(t, m, keyPress("A"))
+	if m.mode != modeCreateCalendar {
+		t.Fatalf("mode = %v, want modeCreateCalendar", m.mode)
+	}
+
+	m.createCalInput.SetValue("work")
+	m, _ = updateModel(t, m, keyPress("enter"))
+	if m.mode != modeNormal {
+		t.Fatalf("mode after creating calendar from 'A' = %v, want modeNormal", m.mode)
+	}
+	if _, err := os.Stat(filepath.Join(calDir, "work")); err != nil {
+		t.Fatalf("expected work calendar directory to exist: %v", err)
+	}
+	if len(m.calendars()) != 1 || m.calendars()[0].ID != "work" {
+		t.Fatalf("reloaded calendars = %+v, want [work]", m.calendars())
+	}
+}
+
+func TestReadOnlyOnlyCalendarsDoNotTriggerCreateModal(t *testing.T) {
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatalf("config.Default: %v", err)
+	}
+	cfg.CalendarsDir = t.TempDir()
+	st := &store.Store{
+		Calendars: []store.Calendar{
+			{ID: "holidays", Name: "Holidays", Path: t.TempDir(), ReadOnly: true},
+		},
+	}
+	m, err := NewModel(cfg, st, Options{
+		Loc:      time.UTC,
+		TrashDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewModel: %v", err)
+	}
+
+	m, _ = updateModel(t, m, keyPress("a"))
+	if m.mode != modeNormal {
+		t.Fatalf("mode = %v, want modeNormal for read-only setup", m.mode)
+	}
+	if !m.toastErr || !strings.Contains(m.toast, "No writable calendar") {
+		t.Errorf("unexpected toast: %q (err=%v)", m.toast, m.toastErr)
 	}
 }

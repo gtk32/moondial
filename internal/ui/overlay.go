@@ -1,9 +1,12 @@
 package ui
 
 import (
+	"path/filepath"
 	"strings"
 
 	"charm.land/lipgloss/v2"
+
+	"github.com/gtk32/moondial/internal/store"
 )
 
 func (m Model) renderGotoBar(width int) string {
@@ -74,8 +77,49 @@ func (m Model) renderHelpOverlay(width, height int) string {
 		rows = append(rows, k+" "+d)
 	}
 
-	rows = append(rows, "", m.theme.Muted.Render("Press ? or Esc to close"))
+	rows = append(rows,
+		"",
+		m.theme.Muted.Render("Tip: add public holiday .ics calendars via curl or vdirsyncer (see README)"),
+		m.theme.Muted.Render("Press ? or Esc to close"),
+	)
 
 	box := m.theme.ModalBox.Render(strings.Join(rows, "\n"))
+	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
+}
+
+func (m Model) renderCreateCalendarOverlay(width, height int) string {
+	boxWidth := min(max(width-16, 48), 68)
+	innerWidth := max(boxWidth-6, 36)
+
+	title := m.theme.RenderBrand("󰃭 Create Local Calendar")
+	intro := m.theme.Body.Render("No calendars found yet. Enter a name for a local vdir folder:")
+	inputRow := m.theme.PromptLabel.Render(" Name: ") + m.createCalInput.View()
+
+	var preview string
+	if name, err := store.ValidateLocalCalendarName(m.createCalInput.Value()); err == nil {
+		target := filepath.Join(m.cfg.CalendarsDir, name)
+		preview = m.theme.HintKey.Render("Path:  ") +
+			m.theme.PromptPreview.Render(truncateWidth(target, max(innerWidth-7, 16)))
+	} else {
+		preview = m.theme.ToastError.Render("✗ " + truncateWidth(err.Error(), max(innerWidth-2, 16)))
+	}
+
+	actions := strings.Join([]string{
+		m.theme.HintKey.Render("[Enter]") + " " + m.theme.HintDesc.Render("create"),
+		m.theme.HintKey.Render("[Esc]") + " " + m.theme.HintDesc.Render("cancel"),
+	}, m.theme.Muted.Render("  ·  "))
+
+	rows := []string{
+		title,
+		"",
+		intro,
+		"",
+		inputRow,
+		preview,
+		"",
+		actions,
+	}
+
+	box := m.theme.ModalBox.Width(boxWidth).Render(strings.Join(rows, "\n"))
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 }

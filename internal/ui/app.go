@@ -33,6 +33,7 @@ const (
 	modeConfirmDelete
 	modeSearch
 	modeFilter
+	modeCreateCalendar
 )
 
 type viewMode int
@@ -119,9 +120,10 @@ type Model struct {
 	selectedEvent int
 	agendaIndex   int
 
-	gotoInput   textinput.Model
-	quickInput  textinput.Model
-	searchInput textinput.Model
+	gotoInput      textinput.Model
+	quickInput     textinput.Model
+	searchInput    textinput.Model
+	createCalInput textinput.Model
 
 	searchResults []ical.Occurrence
 	searchIndex   int
@@ -207,34 +209,41 @@ func NewModel(cfg config.Config, st *store.Store, opts Options) (Model, error) {
 	searchTI.CharLimit = 80
 	searchTI.SetWidth(46)
 
+	createCalTI := textinput.New()
+	createCalTI.Prompt = ""
+	createCalTI.Placeholder = store.DefaultLocalCalendarName
+	createCalTI.CharLimit = 48
+	createCalTI.SetWidth(32)
+
 	sp := spinner.New(
 		spinner.WithSpinner(spinner.MiniDot),
 		spinner.WithStyle(lipgloss.NewStyle().Foreground(lipgloss.Color(th.Palette.BorderFocus))),
 	)
 
 	m := Model{
-		cfg:         cfg,
-		theme:       th,
-		formatter:   formatter,
-		store:       st,
-		loc:         loc,
-		nowFunc:     nowFunc,
-		reloadFunc:  reloadFunc,
-		syncFunc:    syncFunc,
-		watchCh:     opts.WatchCh,
-		trashDir:    trashDir,
-		width:       defaultWidth,
-		height:      defaultHeight,
-		mode:        modeNormal,
-		view:        parseDefaultView(cfg.DefaultView),
-		focus:       paneMonth,
-		selectedDay: datefmt.DateOnly(nowFunc()),
-		gotoInput:   gotoTI,
-		quickInput:  quickTI,
-		searchInput: searchTI,
-		spinner:     sp,
-		monthCache:  make(map[string][]ical.Occurrence),
-		weekCache:   make(map[string][]ical.Occurrence),
+		cfg:            cfg,
+		theme:          th,
+		formatter:      formatter,
+		store:          st,
+		loc:            loc,
+		nowFunc:        nowFunc,
+		reloadFunc:     reloadFunc,
+		syncFunc:       syncFunc,
+		watchCh:        opts.WatchCh,
+		trashDir:       trashDir,
+		width:          defaultWidth,
+		height:         defaultHeight,
+		mode:           modeNormal,
+		view:           parseDefaultView(cfg.DefaultView),
+		focus:          paneMonth,
+		selectedDay:    datefmt.DateOnly(nowFunc()),
+		gotoInput:      gotoTI,
+		quickInput:     quickTI,
+		searchInput:    searchTI,
+		createCalInput: createCalTI,
+		spinner:        sp,
+		monthCache:     make(map[string][]ical.Occurrence),
+		weekCache:      make(map[string][]ical.Occurrence),
 	}
 	m.refreshCaches()
 	return m, nil
@@ -311,6 +320,10 @@ func (m Model) updateActiveWidget(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.searchInput, cmd = m.searchInput.Update(msg)
 		return m, cmd
+	case modeCreateCalendar:
+		var cmd tea.Cmd
+		m.createCalInput, cmd = m.createCalInput.Update(msg)
+		return m, cmd
 	case modeForm:
 		return m.updateForm(msg)
 	case modeDetail:
@@ -344,6 +357,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleFormKey(msg)
 	case modeConfirmDelete:
 		return m.handleConfirmDeleteKey(msg)
+	case modeCreateCalendar:
+		return m.handleCreateCalendarKey(msg)
 	default:
 		return m.handleNormalKey(msg)
 	}
@@ -683,9 +698,15 @@ func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "a":
+		if len(m.calendars()) == 0 {
+			return m.openCreateCalendarModal()
+		}
 		return m.openNewEventForm()
 
 	case "A":
+		if len(m.calendars()) == 0 {
+			return m.openCreateCalendarModal()
+		}
 		if len(m.writableCalendars()) == 0 {
 			return m, m.setToast("No writable calendar configured", true)
 		}
@@ -777,6 +798,46 @@ func (m *Model) handleDirectionalNav(key string) {
 			m.handleDayNav(key)
 		}
 	}
+}
+
+func (m Model) openCreateCalendarModal() (tea.Model, tea.Cmd) {
+	if strings.TrimSpace(m.cfg.CalendarsDir) == "" {
+		return m, m.setToast("No calendars_dir configured", true)
+	}
+	m.createCalInput.SetValue(store.DefaultLocalCalendarName)
+	m.createCalInput.CursorEnd()
+	m.mode = modeCreateCalendar
+	return m, m.createCalInput.Focus()
+}
+
+func (m Model) handleCreateCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.mode = modeNormal
+		m.createCalInput.Blur()
+		return m, nil
+
+	case "enter":
+		name, _, err := store.CreateLocalCalendar(m.cfg.CalendarsDir, m.createCalInput.Value())
+		if err != nil {
+			return m, m.setToast(err.Error(), true)
+		}
+		st, err := m.reloadFunc()
+		if err != nil {
+			m.mode = modeNormal
+			m.createCalInput.Blur()
+			return m, m.setToast("Created calendar, but reload failed: "+err.Error(), true)
+		}
+
+		m.applyReloadedStore(st)
+		m.mode = modeNormal
+		m.createCalInput.Blur()
+		return m, m.setToast(fmt.Sprintf("✓ Created local calendar %q", name), false)
+	}
+
+	var cmd tea.Cmd
+	m.createCalInput, cmd = m.createCalInput.Update(msg)
+	return m, cmd
 }
 
 func (m Model) openNewEventForm() (tea.Model, tea.Cmd) {
@@ -1257,6 +1318,8 @@ func (m Model) renderLayout() string {
 		return m.renderSearchOverlay(w, h)
 	case modeFilter:
 		return m.renderFilterOverlay(w, h)
+	case modeCreateCalendar:
+		return m.renderCreateCalendarOverlay(w, h)
 	}
 
 	header := m.renderHeader(w)
