@@ -337,3 +337,96 @@ func TestDescribeRRule(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandPathologicalRRuleBounded(t *testing.T) {
+	rangeStart := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	rangeEnd := time.Date(2029, 12, 1, 0, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name      string
+		ev        Event
+		wantCount int
+	}{
+		{
+			name: "secondly in range falls back to base instance",
+			ev: Event{
+				UID:     "dos-secondly",
+				Summary: "Secondly",
+				Start:   time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC),
+				End:     time.Date(2026, 12, 2, 10, 1, 0, 0, time.UTC),
+				RRule:   "FREQ=SECONDLY",
+			},
+			wantCount: 1,
+		},
+		{
+			name: "minutely in range falls back to base instance",
+			ev: Event{
+				UID:     "dos-minutely",
+				Summary: "Minutely",
+				Start:   time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC),
+				End:     time.Date(2026, 12, 2, 10, 1, 0, 0, time.UTC),
+				RRule:   "FREQ=MINUTELY",
+			},
+			wantCount: 1,
+		},
+		{
+			name: "ancient DTSTART with secondly returns immediately",
+			ev: Event{
+				UID:     "dos-ancient-secondly",
+				Summary: "Ancient Secondly",
+				Start:   time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
+				End:     time.Date(1900, 1, 1, 0, 1, 0, 0, time.UTC),
+				RRule:   "FREQ=SECONDLY",
+			},
+			wantCount: 0,
+		},
+		{
+			name: "ancient DTSTART with hourly bounded by maxRRuleSteps",
+			ev: Event{
+				UID:     "dos-ancient-hourly",
+				Summary: "Ancient Hourly",
+				Start:   time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
+				End:     time.Date(1900, 1, 1, 1, 0, 0, 0, time.UTC),
+				RRule:   "FREQ=HOURLY",
+			},
+			wantCount: 0,
+		},
+		{
+			name: "hourly over 3-year window capped at maxOccurrencesPerEvent",
+			ev: Event{
+				UID:     "dos-hourly-wide",
+				Summary: "Hourly Wide",
+				Start:   time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+				End:     time.Date(2026, 12, 1, 0, 30, 0, 0, time.UTC),
+				RRule:   "FREQ=HOURLY",
+			},
+			wantCount: maxOccurrencesPerEvent,
+		},
+		{
+			name: "historical yearly birthday still expands normally",
+			ev: Event{
+				UID:     "birthday-1940",
+				Summary: "Birthday",
+				Start:   time.Date(1940, 5, 15, 0, 0, 0, 0, time.UTC),
+				End:     time.Date(1940, 5, 16, 0, 0, 0, 0, time.UTC),
+				AllDay:  true,
+				RRule:   "FREQ=YEARLY",
+			},
+			wantCount: 3, // 2027, 2028, 2029
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			occs := Expand([]Event{tc.ev}, rangeStart, rangeEnd, time.UTC)
+			elapsed := time.Since(start)
+			if elapsed > 2*time.Second {
+				t.Fatalf("Expand took %v, expected fast bounded execution", elapsed)
+			}
+			if len(occs) != tc.wantCount {
+				t.Errorf("len(occs) = %d, want %d", len(occs), tc.wantCount)
+			}
+		})
+	}
+}
