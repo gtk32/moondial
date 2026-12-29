@@ -2,6 +2,8 @@
 
 A fast, keyboard-driven terminal calendar written in Go with the [Charm v2](https://charm.land/) stack. Built to integrate cleanly with `vdirsyncer`.
 
+![Moondial](assets/moondial-sample.png)
+
 ---
 
 ## Features
@@ -20,7 +22,7 @@ A fast, keyboard-driven terminal calendar written in Go with the [Charm v2](http
 - `Go 1.27.5+` *(building from source)*
 - A Truecolor (24-bit) terminal such as `kitty`, `alacritty`, `ghostty`, etc.
 - A [Nerd Font](https://www.nerdfonts.com/).
-- `tzdata` — system timezone data, shipped on Linux and macOS.
+- `tzdata` — system timezone data, shipped on Linux and MacOS.
 
 **Optional:**
 
