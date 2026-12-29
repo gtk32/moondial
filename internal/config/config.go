@@ -329,7 +329,9 @@ func isValidHexColor(s string) bool {
 
 func xdgDir(envVar, fallbackRel string) (string, error) {
 	if val := strings.TrimSpace(os.Getenv(envVar)); val != "" {
-		return ExpandPath(val)
+		if expanded, err := ExpandPath(val); err == nil && filepath.IsAbs(expanded) {
+			return expanded, nil
+		}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
