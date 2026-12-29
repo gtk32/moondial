@@ -141,6 +141,11 @@ func resolveDefaultWritableCalendar(defaultCalID string, calendars []store.Calen
 		}
 	}
 	for _, c := range calendars {
+		if strings.EqualFold(c.ID, store.DefaultLocalCalendarName) && !c.ReadOnly {
+			return c, true
+		}
+	}
+	for _, c := range calendars {
 		if !c.ReadOnly {
 			return c, true
 		}

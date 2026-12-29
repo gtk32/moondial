@@ -32,7 +32,14 @@ func (m Model) renderAgendaView(width, height int) string {
 	headerLines := []string{banner, ""}
 
 	if len(m.agendaEntries) == 0 {
-		empty := m.theme.Muted.Render(fmt.Sprintf("No events scheduled in the next %d days.", agendaDaysWindow))
+		var empty string
+		if len(m.calendars()) == 0 {
+			empty = m.theme.Body.Render("No calendars found yet — press ") +
+				m.theme.HintKey.Render("a") +
+				m.theme.Body.Render(" to create a local calendar.")
+		} else {
+			empty = m.theme.Muted.Render(fmt.Sprintf("No events scheduled in the next %d days.", agendaDaysWindow))
+		}
 		content := strings.Join(append(headerLines, empty), "\n")
 		return m.theme.PaneActive.Width(width).Height(height).Render(content)
 	}

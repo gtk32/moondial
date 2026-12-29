@@ -189,8 +189,15 @@ func newEditEventForm(
 	th theme.Theme,
 	width int,
 ) (*huh.Form, *eventFormData) {
-	startTime := ev.Start.Format("15:04")
-	endTime := ev.End.Format("15:04")
+	displayStart := ev.Start
+	displayEnd := ev.End
+	if !ev.AllDay {
+		displayStart = ev.Start.In(now.Location())
+		displayEnd = ev.End.In(now.Location())
+	}
+
+	startTime := displayStart.Format("15:04")
+	endTime := displayEnd.Format("15:04")
 	allDaySpan := 1
 	if ev.AllDay {
 		allDaySpan = calendarDaySpan(ev.Start, ev.End)
@@ -217,7 +224,7 @@ func newEditEventForm(
 		Title:          cleanTitle,
 		Emoji:          existingEmoji,
 		CalendarID:     ev.CalendarID,
-		Date:           f.ShortDate(ev.Start),
+		Date:           f.ShortDate(displayStart),
 		AllDay:         ev.AllDay,
 		AllDaySpanDays: allDaySpan,
 		StartTime:      startTime,

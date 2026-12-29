@@ -14,7 +14,7 @@ var helpEntries = []helpEntry{
 	{key: "g", desc: "Jump to date, ISO week (W14), or offset (+7d)"},
 	{key: "Tab", desc: "Switch focus between month and day panes"},
 	{key: "Enter", desc: "Open selected event details"},
-	{key: "a", desc: "New event (full form; Ctrl+S saves immediately)"},
+	{key: "a", desc: "New event (or local calendar when none exist yet)"},
 	{key: "A", desc: "Quick-add event (inline: 14:00-15:00 Dentist @Personal)"},
 	{key: "e", desc: "Edit selected local event (Ctrl+S saves immediately)"},
 	{key: "d", desc: "Delete selected local event (confirmation + trash)"},

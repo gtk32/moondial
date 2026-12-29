@@ -21,6 +21,7 @@ type Watcher struct {
 	done     chan struct{}
 	debounce time.Duration
 	closeMu  sync.Mutex
+	watched  map[string]struct{}
 	closed   bool
 }
 
@@ -57,9 +58,35 @@ func NewWatcher(dirs []string, debounce time.Duration) (*Watcher, error) {
 		events:   make(chan struct{}, 1),
 		done:     make(chan struct{}),
 		debounce: debounce,
+		watched:  seen,
 	}
 	go w.loop()
 	return w, nil
+}
+
+// AddDirs starts watching any existing directories in dirs not yet watched.
+// Non-existent directories are silently skipped.
+func (w *Watcher) AddDirs(dirs []string) error {
+	w.closeMu.Lock()
+	defer w.closeMu.Unlock()
+	if w.closed {
+		return nil
+	}
+
+	for _, dir := range dirs {
+		clean := filepath.Clean(dir)
+		if _, dup := w.watched[clean]; dup {
+			continue
+		}
+		if info, statErr := os.Stat(clean); statErr != nil || !info.IsDir() {
+			continue
+		}
+		if addErr := w.fsw.Add(clean); addErr != nil {
+			return addErr
+		}
+		w.watched[clean] = struct{}{}
+	}
+	return nil
 }
 
 // Events returns a channel that receives a signal whenever watched .ics files change.
@@ -75,9 +102,9 @@ func (w *Watcher) Close() error {
 		return nil
 	}
 	w.closed = true
+	err := w.fsw.Close()
 	w.closeMu.Unlock()
 
-	err := w.fsw.Close()
 	<-w.done
 	return err
 }

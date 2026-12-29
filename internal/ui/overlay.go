@@ -92,7 +92,11 @@ func (m Model) renderCreateCalendarOverlay(width, height int) string {
 	innerWidth := max(boxWidth-6, 36)
 
 	title := m.theme.RenderBrand("󰃭 Create Local Calendar")
-	intro := m.theme.Body.Render("No calendars found yet. Enter a name for a local vdir folder:")
+	introText := "No calendars found yet. Enter a name for a local vdir folder:"
+	if len(m.calendars()) > 0 {
+		introText = "No writable calendars found. Enter a name for a local vdir folder:"
+	}
+	intro := m.theme.Body.Render(introText)
 	inputRow := m.theme.PromptLabel.Render(" Name: ") + m.createCalInput.View()
 
 	var preview string

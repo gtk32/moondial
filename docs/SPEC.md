@@ -168,7 +168,7 @@ A compact single-line inline prompt:
 | `1` / `2` / `3` | Switch view: **Overview** / **Week** / **List** |
 | `z` | Toggle fullscreen zoom on active Overview pane |
 | `Enter` | Open event details |
-| `a` | **New event** (`huh/v2` form modal; `Ctrl+S` saves immediately) |
+| `a` | **New event** (`huh/v2` form modal; creates a local calendar when none exist yet) |
 | `A` | **Quick-add** inline bar |
 | `e` | Edit event (local/safe events only) |
 | `d` | Safe delete event (confirmation + trash) |

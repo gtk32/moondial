@@ -20,6 +20,11 @@ const (
 	// maxOccurrencesPerEvent caps concrete occurrences emitted per event in a
 	// single Expand call to prevent OOM while covering multi-year daily windows.
 	maxOccurrencesPerEvent = 1_500
+
+	// maxSubDayRRuleTimeset caps BYHOUR cardinality on recurring rules so
+	// Cartesian BYHOUR/BYMINUTE/BYSECOND expansions cannot trigger huge
+	// single-period allocations inside rrule-go's Iterator.
+	maxSubDayRRuleTimeset = 24
 )
 
 type uidKey struct {
@@ -150,7 +155,7 @@ func expandMaster(ev *Event, overridden []time.Time, rangeStart, rangeEnd time.T
 
 func expandRecurring(ev *Event, overridden []time.Time, rangeStart, rangeEnd time.Time, loc *time.Location) []Occurrence {
 	opt, err := rrule.StrToROption(ev.RRule)
-	if err != nil || isSubHourlyFreq(opt.Freq) {
+	if err != nil || isSubHourlyRule(opt) {
 		// Fall back to emitting the base instance if the RRULE is malformed or sub-hourly.
 		return fallbackBaseOccurrence(ev, rangeStart, rangeEnd, loc)
 	}
@@ -225,8 +230,11 @@ func expandRecurring(ev *Event, overridden []time.Time, rangeStart, rangeEnd tim
 	return out
 }
 
-func isSubHourlyFreq(f rrule.Frequency) bool {
-	return f == rrule.SECONDLY || f == rrule.MINUTELY
+func isSubHourlyRule(opt *rrule.ROption) bool {
+	if opt.Freq == rrule.SECONDLY || opt.Freq == rrule.MINUTELY {
+		return true
+	}
+	return len(opt.Bysecond) > 1 || len(opt.Byminute) > 1 || len(opt.Byhour) > maxSubDayRRuleTimeset
 }
 
 func fallbackBaseOccurrence(ev *Event, rangeStart, rangeEnd time.Time, loc *time.Location) []Occurrence {

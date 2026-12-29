@@ -165,7 +165,7 @@ func (m Model) renderFilterOverlay(width, height int) string {
 
 	cals := m.calendars()
 	if len(cals) == 0 {
-		rows = append(rows, m.theme.Muted.Render("No calendars discovered."))
+		rows = append(rows, m.theme.Muted.Render("No calendars yet — press a to create one."))
 	} else {
 		for i, cal := range cals {
 			selected := i == m.filterIndex

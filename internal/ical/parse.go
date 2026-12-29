@@ -99,7 +99,8 @@ func parseVEvent(comp *goical.Component, loc *time.Location) (Event, error) {
 	hasOrganizer := comp.Props.Get(goical.PropOrganizer) != nil
 	reminder, hasComplexChildren := extractAlarms(comp.Children)
 	hasComplexRRule := rruleRaw != "" && !isSimpleEditableRRule(rruleRaw)
-	hasMultiDayTimed := !allDay && end.After(start) && !sameCalendarDay(start, end)
+	hasMultiDayTimed := !allDay && end.After(start) &&
+		(!sameCalendarDay(start, end) || !sameCalendarDay(start.In(loc), end.In(loc)))
 	protected := hasAttendee ||
 		hasOrganizer ||
 		recurrenceID != nil ||

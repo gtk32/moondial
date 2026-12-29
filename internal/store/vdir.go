@@ -291,7 +291,7 @@ func buildCalendarFromConfig(c config.CalendarConfig, idx int) Calendar {
 		name = readVdirMeta(c.Path, "displayname")
 	}
 	if name == "" {
-		name = c.ID
+		name = ical.SanitizeText(c.ID, false)
 	}
 
 	color := strings.TrimSpace(c.Color)
@@ -315,7 +315,7 @@ func buildCalendarFromConfig(c config.CalendarConfig, idx int) Calendar {
 func buildDiscoveredCalendar(id, dirPath string, idx int) Calendar {
 	name := readVdirMeta(dirPath, "displayname")
 	if name == "" {
-		name = id
+		name = ical.SanitizeText(id, false)
 	}
 	color := sanitizeMetaColor(readVdirMeta(dirPath, "color"))
 	if color == "" {

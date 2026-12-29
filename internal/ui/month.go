@@ -154,7 +154,7 @@ func (m Model) renderDayDots(day time.Time) string {
 
 func (m Model) renderCalendarLegend(maxWidth, maxLines int) []string {
 	if m.store == nil || len(m.store.Calendars) == 0 {
-		return []string{m.theme.Muted.Render("No calendars found")}
+		return []string{m.theme.Muted.Render(truncateWidth("No calendars — press a to create", maxWidth))}
 	}
 	if maxLines <= 0 {
 		return nil
