@@ -1,37 +1,41 @@
-# 󰃭 moondial
+# Moondial
 
-A fast, keyboard-driven terminal calendar written in **Go** with the **Charm v2** stack (`bubbletea/v2`, `lipgloss/v2`, `bubbles/v2`, `huh/v2`). Built to integrate cleanly with **`vdirsyncer`** (local vdir directories of `.ics` files) following KISS and Unix/Linux principles.
+A fast, keyboard-driven terminal calendar written in Go with the [Charm v2](https://charm.land/) stack. Built to integrate cleanly with `vdirsyncer`.
 
 ---
 
 ## Features
 
-- **Fast & keyboard-driven:** Single static Go binary, Vim keybindings (`hjkl` + arrows), instant startup with an optional `mtime`/size index cache (`$XDG_CACHE_HOME/moondial/index.gob`).
-- **Three views (`1` / `2` / `3`):**
-  - **Overview (`1`):** Split-view with ISO week numbers, color-coded calendar dots, Today/Selected badges, `ALL DAY` pills, `NOW` timeline, automatic next-3 upcoming fill on today/future dates, and `z` to zoom the active pane fullscreen.
-  - **Week view (`2`):** 7-day column view respecting `week_start`, aligned `ALL DAY` strip, and overlap badges.
-  - **List view (`3`):** 30-day chronological upcoming schedule grouped by date headers.
-- **Two-way `vdirsyncer` workflow:**
-  - Reads local `.ics` vdir directories (with auto-discovery + `displayname`/`color` metadata), handles all-day/multi-day events, IANA & Windows timezones, DST, `RRULE`, `EXDATE`, `RECURRENCE-ID` overrides, and `VALARM` reminders.
-  - Creates (`a` full `huh/v2` form with searchable emoji picker, reminders & `Ctrl+S` instant save, or `A` inline quick-add with `:shortcode:` support) and edits (`e`) events via strict RFC 5545 atomic `0600` writes.
-  - Optional lightweight desktop reminders via `moondial --notify` (`notify-send`) for `systemd --user` timers.
-  - Protects `read_only` calendars and external invites (`ATTENDEE`/`ORGANIZER`) from accidental edits/deletes.
-  - Safe delete (`d`) moves files into local trash (`$XDG_DATA_HOME/moondial/trash/`) with Vim-style session undo (`u`) for create, edit, and delete.
-  - Live auto-reload via `fsnotify` and async sync trigger (`S`) with spinner.
-- **International date presets (`F`):** Switch live between `iso`, `eu`, `nl`, `uk`, and `us` formats while keeping the UI cleanly in English.
-- **Power features:** Overlap detection (`󰀦 overlap`), jump-to-date/week (`g`), live search (`/`), calendar visibility filter (`c`), and **Moonfly Neon** / **Moonfly Classic** themes (transparent-background friendly, Nerd Fonts + emoji ready).
+- It's fast (`< 50 ms` warm startup time) 🚀
+- Keyboard-driven workflow (with sensible defaults)
+- Minimal (one single static Go binary)
+- Live search events 🔍
+- Emoji support 😄
 
----
+## Dependencies
 
-## Installation
+**Required:**
 
-### Build from source (Go 1.24+)
+- `Go 1.27.5+` *(building from source)*
+- A Truecolor (24-bit) terminal such as `kitty`, `alacritty`, `ghostty`, etc.
+- A [Nerd Font](https://www.nerdfonts.com/)
+- `tzdata` — system timezone data, shipped on Linux and macOS
+
+**Optional:**
+
+- `vdirsyncer` — required for CalDAV synchronization
+- `libnotify` (`notify-send`) — only required for desktop notifications
+
+## Building
+
+Clone the repository and build:
 
 ```bash
+git clone https://github.com/gtk32/moondial.git && cd moondial
 go build -o ~/.local/bin/moondial ./cmd/moondial
 ```
 
-Run directly:
+Run:
 
 ```bash
 moondial
@@ -39,61 +43,7 @@ moondial
 moondial --config /path/to/config.toml
 ```
 
----
-
-## Configuration (`~/.config/moondial/config.toml`)
-
-`moondial` works out of the box if your `vdirsyncer` calendars live under `~/.local/share/calendars/`. To customize presets, theme, icons, colors, or read-only holiday calendars, copy [config-example.toml](config-example.toml) to `~/.config/moondial/config.toml` or create one from scratch:
-
-```toml
-date_format = "nl"              # "iso" | "eu" | "nl" | "uk" | "us"
-time_format = "24h"             # "24h" | "12h" (optional; overrides preset)
-week_start = "monday"           # "monday" | "sunday" (optional; overrides preset)
-iso_weeks = true
-default_view = "month"          # "month" | "week" | "agenda"
-calendars_dir = "~/.local/share/calendars"
-default_calendar = "personal"
-
-[theme]
-preset = "moonfly-neon"         # "moonfly-neon" | "moonfly-classic"
-transparent_bg = true
-gradient_header = true
-accent = "#ff5189"
-secondary = "#ae81ff"
-
-[sync]
-command = ["vdirsyncer", "sync"]
-auto_reload = true
-interactive = false             # set true if vdirsyncer prompts for a password on TTY
-
-[[calendars]]
-id = "personal"
-name = "Personal"
-icon = "󰋜"
-path = "~/.local/share/calendars/personal"
-color = "#ff5189"
-read_only = false
-
-[[calendars]]
-id = "work"
-name = "Work"
-icon = "󰃖"
-path = "~/.local/share/calendars/work"
-color = "#79dac8"
-read_only = false
-
-[[calendars]]
-id = "holidays"
-name = "Holidays"
-icon = "󰃰"
-path = "~/.local/share/calendars/holidays"
-color = "#e3c78a"
-read_only = true
-```
-
----
-
-## Keybindings
+## Usage
 
 | Key | Action |
 |---|---|
@@ -105,12 +55,13 @@ read_only = true
 | `t` | Jump to today |
 | `g` | Jump to date, ISO week (`W14`), or offset (`+7d`) |
 | `Enter` | Open selected event details |
-| `a` | New event (`huh/v2` form; `Ctrl+S` saves immediately) |
+| `a` | Create new event (or local calendar when none exist yet) |
 | `A` | Quick-add event (`14:00-15:00 :coffee: Catch-up @Personal`) |
+| `Ctrl+S` | Quick-save event (inside form) |
 | `e` | Edit selected local event (`Ctrl+S` saves immediately) |
-| `d` | Safe delete selected local event (moves to local trash) |
-| `u` | Undo last create, edit, or delete (Vim-style) |
-| `/` | Live search across title, location, and notes |
+| `d` | Delete selected local event (moves to local trash) |
+| `u` | Undo last action |
+| `/` | Live search |
 | `c` | Toggle calendar visibility filter |
 | `F` | Cycle date-format preset (`iso` / `eu` / `nl` / `uk` / `us`) |
 | `r` | Reload calendars from disk |
@@ -118,11 +69,65 @@ read_only = true
 | `?` | Toggle help overlay |
 | `q` / `Ctrl+C` | Quit |
 
----
+## Configuration
 
-## Optional Desktop Reminders (`systemd --user` timer)
+**Moondial** works out of the box. When no calendars exist yet, press `a` to create your first local calendar (default: `personal`). To customize presets, theme, icons, colors, or read-only holiday calendars, copy [config-example.toml](config-example.toml) to `~/.config/moondial/config.toml` and adjust according to your needs.
 
-Events with a **Reminder** write standard RFC 5545 `VALARM` triggers (so Thunderbird and mobile clients receive them automatically via `vdirsyncer`). For native Linux desktop popups via `notify-send` with zero background daemon overhead, add a 1-minute user timer:
+### Syncing with `vdirsyncer`
+
+**Moondial** intentionally leaves remote CalDAV/HTTP synchronization to **`vdirsyncer`**.
+
+1. [Install](https://vdirsyncer.pimutils.org/en/stable/installation.html) `vdirsyncer` via your package manager.
+2. Create `~/.config/vdirsyncer/config` pointing your local storage to `~/.local/share/calendars/`:
+
+```ini
+[general]
+status_path = "~/.local/share/vdirsyncer/status/"
+
+[pair caldav]
+a = "local"
+b = "remote"
+collections = ["from a", "from b"]
+metadata = ["displayname", "color"]
+
+[storage local]
+type = "filesystem"
+path = "~/.local/share/calendars/"
+fileext = ".ics"
+
+[storage remote]
+type = "caldav"
+url = "https://caldav.example.com/"
+username = "you@example.com"
+password.fetch = ["command", "secret-tool", "lookup", "service", "caldav"]
+```
+
+3. Run initial discovery and sync:
+
+```bash
+vdirsyncer discover
+vdirsyncer sync
+```
+
+Press **S** inside `moondial` anytime to sync on demand (or set `interactive = true` under `[sync]` if `vdirsyncer` prompts for a password).
+
+For provider-specific setups (Nextcloud, Fastmail, Migadu, Google, iCloud, HTTP holiday feeds, and `systemd` timers), see the official `vdirsyncer` [Tutorial](https://vdirsyncer.pimutils.org/en/stable/tutorial.html) and [Configuration Reference](https://vdirsyncer.pimutils.org/en/stable/config.html).
+
+### Public Holiday Calendar (Optional)
+
+Drop any country's `.ics` feed from [Thunderbird Calendar Holidays](https://www.thunderbird.net/en-US/calendar/holidays/) into `~/.local/share/calendars/holidays/` (multi-event `.ics` files are automatically protected as read-only):
+
+```bash
+mkdir -p ~/.local/share/calendars/holidays && \
+  curl -fsSL https://www.thunderbird.net/media/caldata/autogen/DutchHolidays.ics \
+    -o ~/.local/share/calendars/holidays/holidays.ics
+```
+
+Press `r` inside `moondial` to reload (or set `read_only = true` in `config.toml` to hide it from the new-event picker).
+
+## (Optional) Desktop Reminders
+
+Add a **`systemd` user timer** to receive event notifications via `notify-send` (Linux only, no background daemon):
 
 ```ini
 # ~/.config/systemd/user/moondial-notify.service
@@ -147,16 +152,9 @@ OnUnitActiveSec=1m
 WantedBy=timers.target
 ```
 
-Enable with `systemctl --user enable --now moondial-notify.timer`.
-
----
-
-## Development & Verification
+Enable with:
 
 ```bash
-go test -race ./...
-golangci-lint run
-govulncheck ./...
+systemctl --user daemon-reload
+systemctl --user enable --now moondial-notify.timer
 ```
-
-See [AGENTS.md](AGENTS.md) and [docs/SPEC.md](docs/SPEC.md) for architecture and contribution guidelines.
