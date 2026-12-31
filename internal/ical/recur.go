@@ -154,19 +154,10 @@ func expandMaster(ev *Event, overridden []time.Time, rangeStart, rangeEnd time.T
 }
 
 func expandRecurring(ev *Event, overridden []time.Time, rangeStart, rangeEnd time.Time, loc *time.Location) []Occurrence {
-	opt, err := rrule.StrToROption(ev.RRule)
-	if err != nil || isSubHourlyRule(opt) {
+	opt, ok := parseEventRRule(ev)
+	if !ok {
 		// Fall back to emitting the base instance if the RRULE is malformed or sub-hourly.
 		return fallbackBaseOccurrence(ev, rangeStart, rangeEnd, loc)
-	}
-
-	opt.Dtstart = ev.Start
-	if !opt.Until.IsZero() {
-		if ev.AllDay {
-			opt.Until = time.Date(opt.Until.Year(), opt.Until.Month(), opt.Until.Day(), 23, 59, 59, 0, ev.Start.Location())
-		} else if opt.Until.Location() == time.UTC && ev.Start.Location() != time.UTC {
-			opt.Until = opt.Until.In(ev.Start.Location())
-		}
 	}
 
 	rule, err := rrule.NewRRule(*opt)
@@ -174,17 +165,7 @@ func expandRecurring(ev *Event, overridden []time.Time, rangeStart, rangeEnd tim
 		return nil
 	}
 
-	dur := ev.End.Sub(ev.Start)
-	if dur < 0 {
-		dur = 0
-	}
-	daySpan := 1
-	if ev.AllDay {
-		daySpan = calendarDaysBetween(ev.Start, ev.End)
-		if daySpan < 1 {
-			daySpan = 1
-		}
-	}
+	dur, daySpan := eventSpan(ev)
 
 	// Pad search start backwards by event duration so multi-day occurrences
 	// beginning before rangeStart are still found.
@@ -199,8 +180,8 @@ func expandRecurring(ev *Event, overridden []time.Time, rangeStart, rangeEnd tim
 	var out []Occurrence
 
 	for range maxRRuleSteps {
-		instStart, ok := next()
-		if !ok || instStart.After(searchEnd) {
+		instStart, hasNext := next()
+		if !hasNext || instStart.After(searchEnd) {
 			break
 		}
 		if instStart.Before(searchStart) {
@@ -210,13 +191,7 @@ func expandRecurring(ev *Event, overridden []time.Time, rangeStart, rangeEnd tim
 			continue
 		}
 
-		var instEnd time.Time
-		if ev.AllDay {
-			instEnd = instStart.AddDate(0, 0, daySpan)
-		} else {
-			instEnd = instStart.Add(dur)
-		}
-
+		instEnd := instanceEnd(ev.AllDay, instStart, dur, daySpan)
 		occStart, occEnd := normalizeBounds(instStart, instEnd, ev.AllDay, loc)
 		if !intersectsRange(occStart, occEnd, rangeStart, rangeEnd) {
 			continue
@@ -228,6 +203,45 @@ func expandRecurring(ev *Event, overridden []time.Time, rangeStart, rangeEnd tim
 	}
 
 	return out
+}
+
+func parseEventRRule(ev *Event) (*rrule.ROption, bool) {
+	opt, err := rrule.StrToROption(ev.RRule)
+	if err != nil || isSubHourlyRule(opt) {
+		return nil, false
+	}
+
+	opt.Dtstart = ev.Start
+	if !opt.Until.IsZero() {
+		if ev.AllDay {
+			opt.Until = time.Date(opt.Until.Year(), opt.Until.Month(), opt.Until.Day(), 23, 59, 59, 0, ev.Start.Location())
+		} else if opt.Until.Location() == time.UTC && ev.Start.Location() != time.UTC {
+			opt.Until = opt.Until.In(ev.Start.Location())
+		}
+	}
+	return opt, true
+}
+
+func eventSpan(ev *Event) (time.Duration, int) {
+	dur := ev.End.Sub(ev.Start)
+	if dur < 0 {
+		dur = 0
+	}
+	daySpan := 1
+	if ev.AllDay {
+		daySpan = calendarDaysBetween(ev.Start, ev.End)
+		if daySpan < 1 {
+			daySpan = 1
+		}
+	}
+	return dur, daySpan
+}
+
+func instanceEnd(allDay bool, instStart time.Time, dur time.Duration, daySpan int) time.Time {
+	if allDay {
+		return instStart.AddDate(0, 0, daySpan)
+	}
+	return instStart.Add(dur)
 }
 
 func isSubHourlyRule(opt *rrule.ROption) bool {

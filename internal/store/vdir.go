@@ -248,6 +248,20 @@ func (s *Store) OccurrencesInRange(start, end time.Time, loc *time.Location, inc
 	return ical.Expand(visible, start, end, loc)
 }
 
+// SearchOccurrences finds matching occurrences across all years without a
+// fixed date window. When pastOnly is false, only events on or after
+// todayStart are returned (ascending). When pastOnly is true, only events
+// strictly before todayStart are returned (descending, most recent first).
+func (s *Store) SearchOccurrences(query string, todayStart time.Time, pastOnly bool, loc *time.Location, includeHidden bool) []ical.Occurrence {
+	visible := s.visibleEvents(includeHidden)
+	return ical.Search(visible, ical.SearchOptions{
+		Query:      query,
+		TodayStart: todayStart,
+		PastOnly:   pastOnly,
+		Loc:        loc,
+	})
+}
+
 // OccurrencesOnDay returns sorted, overlap-annotated occurrences for a single
 // calendar day across all visible calendars.
 func (s *Store) OccurrencesOnDay(day time.Time, loc *time.Location) []ical.Occurrence {

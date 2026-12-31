@@ -19,7 +19,7 @@ var helpEntries = []helpEntry{
 	{key: "e", desc: "Edit selected local event (Ctrl+S saves immediately)"},
 	{key: "d", desc: "Delete selected local event (confirmation + trash)"},
 	{key: "u", desc: "Undo last create, edit, or delete (Vim-style)"},
-	{key: "/", desc: "Live search across title, location, and notes"},
+	{key: "/", desc: "Live search (Tab toggles upcoming/past)"},
 	{key: "c", desc: "Toggle calendar visibility filter"},
 	{key: "F", desc: "Cycle date format preset (iso / eu / nl / uk / us)"},
 	{key: "r", desc: "Reload calendars from disk"},
