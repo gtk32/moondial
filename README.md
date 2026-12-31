@@ -64,7 +64,7 @@ moondial --config /path/to/config.toml
 | `e` | Edit selected local event (`Ctrl+S` saves immediately) |
 | `d` | Delete selected local event (moves to local trash) |
 | `u` | Undo last action |
-| `/` | Live search |
+| `/` | Live search (`Tab` toggles upcoming / past) |
 | `c` | Toggle calendar visibility filter |
 | `F` | Cycle date-format preset (`iso` / `eu` / `nl` / `uk` / `us`) |
 | `r` | Reload calendars from disk |
@@ -75,6 +75,11 @@ moondial --config /path/to/config.toml
 ## Configuration
 
 **Moondial** works out of the box. When no calendars exist yet, press `a` to create your first local calendar (default: `personal`). To customize presets, theme, icons, colors, or read-only holiday calendars, copy [config-example.toml](config-example.toml) to `~/.config/moondial/config.toml` and adjust according to your needs.
+```bash
+mkdir -p ~/.config/moondial && \
+  curl -fsSL https://raw.githubusercontent.com/gtk32/moondial/refs/heads/main/config-example.toml \
+    -o ~/.config/moondial/config.toml
+```
 
 ### Syncing with `vdirsyncer`
 
@@ -90,6 +95,7 @@ status_path = "~/.local/share/vdirsyncer/status/"
 [pair caldav]
 a = "local"
 b = "remote"
+# Sync all collections, or pin specific ones (e.g. ["home"]) to exclude unused calendars/tasks:
 collections = ["from a", "from b"]
 metadata = ["displayname", "color"]
 
@@ -118,15 +124,27 @@ For provider-specific setups (Nextcloud, Fastmail, Migadu, Google, iCloud, HTTP 
 
 ### Public Holiday Calendar (Optional)
 
-Drop any country's `.ics` feed from [Thunderbird Calendar Holidays](https://www.thunderbird.net/en-US/calendar/holidays/) into `~/.local/share/calendars/holidays/` (multi-event `.ics` files are automatically protected as read-only):
+Store local read-only `.ics` feeds (such as [Thunderbird Calendar Holidays](https://www.thunderbird.net/en-US/calendar/holidays/)) **outside** `~/.local/share/calendars/` so `vdirsyncer` does not attempt to push them to your CalDAV server:
 
 ```bash
-mkdir -p ~/.local/share/calendars/holidays && \
+mkdir -p ~/.local/share/moondial/holidays && \
   curl -fsSL https://www.thunderbird.net/media/caldata/autogen/DutchHolidays.ics \
-    -o ~/.local/share/calendars/holidays/holidays.ics
+    -o ~/.local/share/moondial/holidays/holidays.ics
 ```
 
-Press `r` inside `moondial` to reload (or set `read_only = true` in `config.toml` to hide it from the new-event picker).
+Then register it as a read-only calendar in `~/.config/moondial/config.toml`:
+
+```toml
+[[calendars]]
+id = "holidays"
+name = "Holidays"
+icon = "󰃰"
+path = "~/.local/share/moondial/holidays"
+color = "#e3c78a"
+read_only = true
+```
+
+Press `r` inside `moondial` to reload.
 
 ## (Optional) Desktop Reminders
 

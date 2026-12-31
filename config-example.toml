@@ -98,10 +98,12 @@ path = "~/.local/share/calendars/work"
 color = "#79dac8"
 read_only = false
 
+# Local read-only feeds (such as public holidays) should live outside calendars_dir
+# so vdirsyncer does not try to push them to your remote CalDAV server.
 [[calendars]]
 id = "holidays"
 name = "Holidays"
 icon = "󰃰"
-path = "~/.local/share/calendars/holidays"
+path = "~/.local/share/moondial/holidays"
 color = "#e3c78a"
 read_only = true

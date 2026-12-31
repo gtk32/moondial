@@ -155,26 +155,111 @@ func TestSelectionArrowIndicatorInDayPane(t *testing.T) {
 	}
 }
 
-func TestSearchIncludesPastOnlyRecurringSeries(t *testing.T) {
+func TestSearchUpcomingDefaultAndPastTabToggle(t *testing.T) {
 	m := newTestModel(t)
-	// Fixed now is Dec 23, 2026; add a 4-week recurring course in Oct 2026 (all in the past).
-	m.store.Events = append(m.store.Events, ical.Event{
-		UID:        "past-course",
-		CalendarID: "personal",
-		Summary:    "Go Workshop",
-		Start:      time.Date(2026, 10, 1, 18, 0, 0, 0, time.UTC),
-		End:        time.Date(2026, 10, 1, 20, 0, 0, 0, time.UTC),
-		RRule:      "FREQ=WEEKLY;COUNT=4",
-	})
+	// Fixed now is Dec 23, 2026. Add past and future events with the same name
+	// plus a past-only recurring series far outside the old 1-year window.
+	m.store.Events = append(m.store.Events,
+		ical.Event{
+			UID:        "checkup-2023",
+			CalendarID: "personal",
+			Summary:    "Annual Checkup",
+			Start:      time.Date(2023, 4, 10, 9, 0, 0, 0, time.UTC),
+			End:        time.Date(2023, 4, 10, 10, 0, 0, 0, time.UTC),
+		},
+		ical.Event{
+			UID:        "checkup-2026-past",
+			CalendarID: "personal",
+			Summary:    "Annual Checkup",
+			Start:      time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC),
+			End:        time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC),
+		},
+		ical.Event{
+			UID:        "checkup-today",
+			CalendarID: "personal",
+			Summary:    "Annual Checkup",
+			Start:      time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC),
+			End:        time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC),
+		},
+		ical.Event{
+			UID:        "checkup-2027",
+			CalendarID: "personal",
+			Summary:    "Annual Checkup",
+			Start:      time.Date(2027, 2, 14, 14, 0, 0, 0, time.UTC),
+			End:        time.Date(2027, 2, 14, 15, 0, 0, 0, time.UTC),
+		},
+		ical.Event{
+			UID:        "checkup-2030",
+			CalendarID: "personal",
+			Summary:    "Annual Checkup",
+			Start:      time.Date(2030, 8, 1, 10, 0, 0, 0, time.UTC),
+			End:        time.Date(2030, 8, 1, 11, 0, 0, 0, time.UTC),
+		},
+		ical.Event{
+			UID:        "past-course",
+			CalendarID: "personal",
+			Summary:    "Go Workshop",
+			Start:      time.Date(2026, 10, 1, 18, 0, 0, 0, time.UTC),
+			End:        time.Date(2026, 10, 1, 20, 0, 0, 0, time.UTC),
+			RRule:      "FREQ=WEEKLY;COUNT=4",
+		},
+	)
 	m.refreshCaches()
 
+	// 1. Default search mode is Upcoming (today + future, ascending).
 	m, _ = updateModel(t, m, keyPress("/"))
+	for _, ch := range "Checkup" {
+		m, _ = updateModel(t, m, keyPress(string(ch)))
+	}
+	if m.searchPast {
+		t.Fatalf("expected searchPast = false by default")
+	}
+	if len(m.searchResults) != 3 {
+		t.Fatalf("upcoming len(searchResults) = %d, want 3: %+v", len(m.searchResults), m.searchResults)
+	}
+	wantUpcoming := []string{"checkup-today", "checkup-2027", "checkup-2030"}
+	for i, uid := range wantUpcoming {
+		if m.searchResults[i].UID != uid {
+			t.Errorf("upcoming[%d].UID = %q, want %q", i, m.searchResults[i].UID, uid)
+		}
+	}
+
+	viewUpcoming := stripANSI(m.View().Content)
+	if !strings.Contains(viewUpcoming, "Upcoming") || !strings.Contains(viewUpcoming, "Past") {
+		t.Errorf("search overlay missing Upcoming/Past tabs:\n%s", viewUpcoming)
+	}
+
+	// 2. Press Tab to toggle to Past mode (descending: newest first, including >1 year old).
+	m, _ = updateModel(t, m, keyPress("tab"))
+	if !m.searchPast {
+		t.Fatalf("expected searchPast = true after Tab")
+	}
+	if len(m.searchResults) != 2 {
+		t.Fatalf("past len(searchResults) = %d, want 2: %+v", len(m.searchResults), m.searchResults)
+	}
+	wantPast := []string{"checkup-2026-past", "checkup-2023"}
+	for i, uid := range wantPast {
+		if m.searchResults[i].UID != uid {
+			t.Errorf("past[%d].UID = %q, want %q", i, m.searchResults[i].UID, uid)
+		}
+	}
+
+	// 3. Reopening search resets back to Upcoming; past-only recurring series appears only in Past.
+	m, _ = updateModel(t, m, keyPress("esc"))
+	m, _ = updateModel(t, m, keyPress("/"))
+	if m.searchPast {
+		t.Fatalf("expected searchPast reset to false when reopening '/'")
+	}
 	for _, ch := range "Workshop" {
 		m, _ = updateModel(t, m, keyPress(string(ch)))
 	}
+	if len(m.searchResults) != 0 {
+		t.Fatalf("expected 0 upcoming results for past-only recurring series, got %+v", m.searchResults)
+	}
 
+	m, _ = updateModel(t, m, keyPress("tab"))
 	if len(m.searchResults) != 1 {
-		t.Fatalf("len(searchResults) = %d, want 1 (latest past occurrence): %+v", len(m.searchResults), m.searchResults)
+		t.Fatalf("len(searchResults) in Past = %d, want 1 (latest past occurrence): %+v", len(m.searchResults), m.searchResults)
 	}
 	// Oct 1 + 3 weeks = Oct 22 (the 4th and latest occurrence).
 	if m.searchResults[0].Start.Month() != time.October || m.searchResults[0].Start.Day() != 22 {

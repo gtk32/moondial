@@ -2,11 +2,11 @@ package ui
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/gtk32/moondial/internal/datefmt"
 	"github.com/gtk32/moondial/internal/ical"
 )
 
@@ -19,75 +19,32 @@ func (m *Model) refreshSearchResults() {
 		return
 	}
 
-	query := strings.ToLower(strings.TrimSpace(m.searchInput.Value()))
-	hidden := make(map[string]struct{})
-	for _, cal := range m.store.Calendars {
-		if cal.Hidden {
-			hidden[cal.ID] = struct{}{}
-		}
-	}
-
-	// Search across a wide window (-1 year to +2 years) plus raw event matches
-	// so both recurring and single events appear with their concrete dates.
-	now := m.now()
-	rangeStart := now.AddDate(-1, 0, 0)
-	rangeEnd := now.AddDate(2, 0, 0)
-
-	occs := m.store.OccurrencesInRange(rangeStart, rangeEnd, m.loc, false)
-	seen := make(map[string]struct{})
-	pastRecurring := make(map[string]ical.Occurrence)
-
-	for _, occ := range occs {
-		if _, skip := hidden[occ.CalendarID]; skip {
-			continue
-		}
-		if query != "" && !occurrenceMatchesQuery(occ, query) {
-			continue
-		}
-		// Deduplicate recurring series to avoid flooding results with 100 identical lines;
-		// prefer the earliest upcoming occurrence, falling back to the latest past occurrence.
-		if occ.Recurring && occ.UID != "" {
-			key := occ.CalendarID + ":" + occ.UID
-			if _, exists := seen[key]; exists {
-				continue
-			}
-			if occ.End.Before(now) {
-				pastRecurring[key] = occ
-				continue
-			}
-			seen[key] = struct{}{}
-			delete(pastRecurring, key)
-		}
-		m.searchResults = append(m.searchResults, occ)
-	}
-
-	for _, occ := range pastRecurring {
-		m.searchResults = append(m.searchResults, occ)
-	}
-
-	sort.SliceStable(m.searchResults, func(i, j int) bool {
-		return m.searchResults[i].Start.Before(m.searchResults[j].Start)
-	})
-}
-
-func occurrenceMatchesQuery(occ ical.Occurrence, lowerQuery string) bool {
-	return strings.Contains(strings.ToLower(occ.Summary), lowerQuery) ||
-		strings.Contains(strings.ToLower(occ.Location), lowerQuery) ||
-		strings.Contains(strings.ToLower(occ.Description), lowerQuery)
+	todayStart := datefmt.DateOnly(m.now().In(m.loc))
+	m.searchResults = m.store.SearchOccurrences(
+		m.searchInput.Value(),
+		todayStart,
+		m.searchPast,
+		m.loc,
+		false,
+	)
 }
 
 func (m Model) renderSearchOverlay(width, height int) string {
 	boxWidth := min(max(width-10, 48), 76)
 	innerWidth := max(boxWidth-6, 36)
 
-	title := m.theme.RenderBrand("󰍉 Search Events")
+	titleLine := m.renderSearchHeader(innerWidth)
 	inputLine := m.theme.PromptLabel.Render("/ ") + m.searchInput.View()
 	rule := m.theme.Muted.Render(strings.Repeat("─", innerWidth))
 
-	rows := []string{title, "", inputLine, rule}
+	rows := []string{titleLine, "", inputLine, rule}
 
 	if len(m.searchResults) == 0 {
-		rows = append(rows, m.theme.Muted.Render("No matching events found."))
+		emptyMsg := "No matching upcoming events found."
+		if m.searchPast {
+			emptyMsg = "No matching past events found."
+		}
+		rows = append(rows, m.theme.Muted.Render(emptyMsg))
 	} else {
 		visible := min(maxSearchVisibleRows, max(height-16, 4))
 		start := 0
@@ -108,11 +65,31 @@ func (m Model) renderSearchOverlay(width, height int) string {
 		}
 	}
 
-	hint := m.theme.Muted.Render("↑/↓ or Ctrl+N/P select · Enter jump · Esc close")
+	hint := m.theme.Muted.Render("↑/↓ select · Tab upcoming/past · Enter jump · Esc close")
 	rows = append(rows, "", hint)
 
 	box := m.theme.ModalBox.Width(boxWidth).Render(strings.Join(rows, "\n"))
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
+}
+
+func (m Model) renderSearchHeader(innerWidth int) string {
+	title := m.theme.RenderBrand("󰍉 Search Events")
+
+	var upcomingTab, pastTab string
+	if m.searchPast {
+		upcomingTab = m.theme.TabInactive.Render("Upcoming")
+		pastTab = m.theme.TabActive.Render("Past")
+	} else {
+		upcomingTab = m.theme.TabActive.Render("Upcoming")
+		pastTab = m.theme.TabInactive.Render("Past")
+	}
+	tabs := upcomingTab + pastTab
+
+	gap := innerWidth - lipgloss.Width(title) - lipgloss.Width(tabs)
+	if gap >= 2 {
+		return title + strings.Repeat(" ", gap) + tabs
+	}
+	return title + "  " + tabs
 }
 
 func (m Model) renderSearchRow(occ ical.Occurrence, selected bool, innerWidth int) string {

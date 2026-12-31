@@ -127,6 +127,7 @@ type Model struct {
 
 	searchResults []ical.Occurrence
 	searchIndex   int
+	searchPast    bool
 	filterIndex   int
 
 	detailOcc      ical.Occurrence
@@ -431,6 +432,11 @@ func (m Model) handleSearchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.searchInput.Blur()
 		return m, nil
 
+	case "tab":
+		m.searchPast = !m.searchPast
+		m.refreshSearchResults()
+		return m, nil
+
 	case "up", "ctrl+p":
 		if m.searchIndex > 0 {
 			m.searchIndex--
@@ -733,6 +739,7 @@ func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case "/":
 		m.mode = modeSearch
+		m.searchPast = false
 		m.searchInput.Reset()
 		m.refreshSearchResults()
 		return m, m.searchInput.Focus()
